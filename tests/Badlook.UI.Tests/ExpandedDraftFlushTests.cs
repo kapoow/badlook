@@ -6,8 +6,7 @@ namespace Badlook.UI.Tests;
 
 /// <summary>
 /// The expanded draft's editor is thrown away when the draft leaves the centre, and the page reports
-/// typing only after a pause. Whatever takes a draft out of the centre must fetch the last typing first
-/// (F11 in SMOKE_TEST_WINDOWS.md).
+/// typing only after a pause. Whatever takes a draft out of the centre must fetch the last typing first.
 /// </summary>
 public sealed class ExpandedDraftFlushTests
 {

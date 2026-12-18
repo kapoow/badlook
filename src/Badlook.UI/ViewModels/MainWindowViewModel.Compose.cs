@@ -229,7 +229,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Moves a draft to the centre or back to the strip. The expanded view's editor is thrown away when
     /// a draft leaves the centre, and the page reports typing only after a short pause, so the last of
-    /// it is fetched first; otherwise collapsing right after typing loses it (F11 in SMOKE_TEST_WINDOWS.md).
+    /// it is fetched first; otherwise collapsing right after typing loses it.
     /// </summary>
     public async Task SetDraftExpandedAsync(ComposerViewModel composer, bool expanded)
     {

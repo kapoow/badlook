@@ -1,8 +1,9 @@
 // Renders Badlook's main window off-screen (Avalonia headless + Skia) and saves PNGs.
 //
-// Usage: dotnet run --project tools/Badlook.Screenshots -- [--out <dir>] [--unread] [state...]
+// Usage: dotnet run --project tools/Badlook.Screenshots -- [--out <dir>] [--unread] [--demo] [state...]
 //   states: unified (default), folder, search, compose, reply, drafts, expanded, discard, draftsfolder, attachments, settings, account, accountfolders, welcome, actions,
 //           notices (remote images and mailing list), unsubscribe (its confirmation)
+//   --demo    use fictional mail and default settings for shareable screenshots
 //   --unread  marks a few recent messages unread first, to show unread styling
 //
 // Works on a copy of the local database and never loads .env, so nothing is synced
@@ -25,6 +26,7 @@ using Microsoft.Data.Sqlite;
 
 var outDir = "screenshots";
 var markUnread = false;
+var demo = false;
 var states = new List<string>();
 
 for (var i = 0; i < args.Length; i++)
@@ -33,6 +35,9 @@ for (var i = 0; i < args.Length; i++)
     {
         case "--out" when i + 1 < args.Length:
             outDir = args[++i];
+            break;
+        case "--demo":
+            demo = true;
             break;
         case "--unread":
             markUnread = true;
@@ -55,30 +60,38 @@ Badlook.UI.Views.Editor.HtmlEditor.UsePlainTextEditor = true;
 
 // Never sync from here, even if the shell or settings ask for it
 Environment.SetEnvironmentVariable("BADLOOK_SYNC_ON_STARTUP", null);
-var settingsStore = new ReadOnlySettingsStore(
-    await new JsonAppSettingsStore(AppDataPaths.SettingsPath).LoadAsync() with { SyncIntervalMinutes = 0 });
-
-var sourceDatabase = AppDataPaths.DatabasePath;
-if (!File.Exists(sourceDatabase))
-{
-    Console.Error.WriteLine($"No local database at {sourceDatabase}. Run the app once first.");
-    return 1;
-}
+var settings = demo ? new AppSettings() : await new JsonAppSettingsStore(AppDataPaths.SettingsPath).LoadAsync();
+var settingsStore = new ReadOnlySettingsStore(settings with { SyncIntervalMinutes = 0 });
 
 var databasePath = Path.Combine(Path.GetTempPath(), $"badlook-screenshots-{Guid.NewGuid():N}.sqlite");
-// The backup API includes changes still in the -wal file (a plain file copy would miss them while the
-// app is running or after it was killed), and only reads the source
-using (var source = new SqliteConnection($"Data Source={sourceDatabase};Mode=ReadOnly;Pooling=False"))
-using (var copy = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
-{
-    source.Open();
-    copy.Open();
-    source.BackupDatabase(copy);
-}
 var emptyDatabasePath = Path.Combine(Path.GetTempPath(), $"badlook-screenshots-{Guid.NewGuid():N}.sqlite");
 
 try
 {
+    if (demo)
+    {
+        await DemoMailbox.CreateAsync(databasePath);
+    }
+    else
+    {
+        var sourceDatabase = AppDataPaths.DatabasePath;
+        if (!File.Exists(sourceDatabase))
+        {
+            Console.Error.WriteLine($"No local database at {sourceDatabase}. Run the app once first.");
+            return 1;
+        }
+
+        // The backup API includes changes still in the -wal file (a plain file copy would miss them while the
+        // app is running or after it was killed), and only reads the source
+        using (var source = new SqliteConnection($"Data Source={sourceDatabase};Mode=ReadOnly;Pooling=False"))
+        using (var copy = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+        {
+            source.Open();
+            copy.Open();
+            source.BackupDatabase(copy);
+        }
+    }
+
     if (markUnread)
     {
         MarkRecentMessagesUnread(databasePath);
@@ -99,7 +112,7 @@ try
         foreach (var state in states)
         {
             // The welcome screen needs a database without accounts
-            Render(state, state == "welcome" ? emptyDatabasePath : databasePath, settingsStore, outDir);
+            Render(state, state == "welcome" ? emptyDatabasePath : databasePath, settingsStore, outDir, demo);
         }
     }, CancellationToken.None).GetAwaiter().GetResult();
 }
@@ -117,10 +130,10 @@ finally
 
 return 0;
 
-static void Render(string state, string databasePath, IAppSettingsStore settingsStore, string outDir)
+static void Render(string state, string databasePath, IAppSettingsStore settingsStore, string outDir, bool demo)
 {
     var viewModel = new MainWindowViewModel();
-    var window = new MainWindow { DataContext = viewModel, Width = 1300, Height = 820 };
+    var window = new MainWindow { DataContext = viewModel, Width = 1300, Height = demo ? 792 : 820 };
     window.Show();
 
     var data = Task.Run(() => new ApplicationBootstrapper(databasePath, settingsStore, new NoCredentialStore()).LoadMainWindowDataAsync()).GetAwaiter().GetResult();

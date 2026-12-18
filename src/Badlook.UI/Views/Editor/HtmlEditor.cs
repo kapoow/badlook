@@ -122,7 +122,7 @@ public sealed class HtmlEditor : Decorator
     /// <summary>
     /// After a toolbar button: the page refocuses itself, but the click went to Avalonia's window, which then
     /// holds the keyboard (on Windows, and with a click-to-focus window manager on Linux). Typing was lost
-    /// until the editor was clicked (F6 in SMOKE_TEST_WINDOWS.md).
+    /// until the editor was clicked.
     /// </summary>
     private void ReturnNativeFocus()
     {
@@ -174,7 +174,7 @@ public sealed class HtmlEditor : Decorator
         }
 
         // Started once the editor is on screen: WebView2 never finished starting in a hidden editor, so a draft
-        // reopened minimized came up blank when restored (F7 in SMOKE_TEST_WINDOWS.md). Checked after layout,
+        // reopened minimized came up blank when restored. Checked after layout,
         // when the draft's visibility bindings have been applied
         _startWhenShown = true;
         Dispatcher.UIThread.Post(StartWebViewIfShown, DispatcherPriority.Loaded);
@@ -455,7 +455,7 @@ public sealed class HtmlEditor : Decorator
     private void OnAvaloniaGotFocus(object? sender, RoutedEventArgs e)
     {
         // Tab into the editor puts Avalonia's focus on the web view control: that's focus going in, not out.
-        // Treated as leaving, it kept the keyboard on Avalonia's window and typing was lost (F6)
+        // Treated as leaving, it kept the keyboard on Avalonia's window and typing was lost.
         if (_webView != null && e.Source is Visual source && (source == this || this.IsVisualAncestorOf(source)))
         {
             FocusEditor();
