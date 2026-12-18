@@ -1,0 +1,329 @@
+using Badlook.Core.Accounts;
+using Badlook.Core.Mail;
+
+namespace Badlook.Sync;
+
+public sealed record AccountSyncFailure(MailAccount Account, string Error);
+
+/// <param name="NewInboxMessages">New messages downloaded into inboxes.</param>
+/// <param name="HasChanges">Whether anything in the local store changed (messages, flags, folders).</param>
+/// <param name="QueuedFlagChanges">Local flag changes still waiting for the server after this sync.</param>
+public sealed record MailSyncResult(
+    IReadOnlyList<AccountSyncFailure> Failures,
+    int NewInboxMessages,
+    bool HasChanges,
+    int QueuedFlagChanges)
+{
+    /// <summary>Messages deferred by the per-folder download limit.</summary>
+    public int RemainingMessages { get; init; }
+
+    public bool Succeeded => Failures.Count == 0;
+}
+
+/// <summary>
+/// Pulls folders and messages from each account's mail server into the local store.
+/// </summary>
+public sealed class MailSyncService
+{
+    private const int MaxMessagesPerFolder = 200; // Limit to avoid huge downloads
+
+    // Messages come with their attachments, so they are downloaded a few at a time
+    private const int DownloadBatchSize = 10;
+
+    // Header-only fetches are small; one round trip covers a typical folder
+    private const int ListHeaderBatchSize = 250;
+
+    private readonly IAccountRepository _accountRepository;
+    private readonly IMailFolderRepository _folderRepository;
+    private readonly IMailMessageRepository _messageRepository;
+    private readonly IMailServerConnector _connector;
+    private readonly ICredentialStore _credentialStore;
+    private readonly MailFlagService _flagService;
+    private readonly MailDraftService? _draftService;
+    private readonly MailAttachmentService? _attachmentService;
+    private readonly MailMoveService? _moveService;
+
+    public MailSyncService(
+        IAccountRepository accountRepository,
+        IMailFolderRepository folderRepository,
+        IMailMessageRepository messageRepository,
+        IMailServerConnector connector,
+        ICredentialStore credentialStore,
+        MailFlagService flagService,
+        MailDraftService? draftService = null,
+        MailAttachmentService? attachmentService = null,
+        MailMoveService? moveService = null)
+    {
+        _accountRepository = accountRepository;
+        _folderRepository = folderRepository;
+        _messageRepository = messageRepository;
+        _connector = connector;
+        _credentialStore = credentialStore;
+        _flagService = flagService;
+        _draftService = draftService;
+        _attachmentService = attachmentService;
+        _moveService = moveService;
+    }
+
+    private sealed class SyncCounters
+    {
+        public bool IncludeHistory;
+        public int RemainingMessages;
+        public int NewInboxMessages;
+        public int Changes;
+        public int QueuedFlagChanges;
+    }
+
+    /// <summary>
+    /// Syncs every account. A failing account is recorded in the result and does not stop the others.
+    /// </summary>
+    public async Task<MailSyncResult> SyncAllAccountsAsync(CancellationToken cancellationToken = default, bool includeHistory = false)
+    {
+        var accounts = await _accountRepository.ListAsync(cancellationToken);
+        var failures = new List<AccountSyncFailure>();
+        var counters = new SyncCounters { IncludeHistory = includeHistory };
+
+        foreach (var account in accounts)
+        {
+            try
+            {
+                await SyncAccountAsync(account, counters, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Console.WriteLine($"✗ Sync failed for {account.EmailAddress.Address}: {ex.Message}");
+                failures.Add(new AccountSyncFailure(account, ex.Message));
+            }
+        }
+
+        return new MailSyncResult(failures, counters.NewInboxMessages, counters.Changes > 0, counters.QueuedFlagChanges)
+        {
+            RemainingMessages = counters.RemainingMessages
+        };
+    }
+
+    public Task SyncAccountAsync(MailAccount account, CancellationToken cancellationToken = default)
+    {
+        return SyncAccountAsync(account, new SyncCounters(), cancellationToken);
+    }
+
+    private async Task SyncAccountAsync(MailAccount account, SyncCounters counters, CancellationToken cancellationToken)
+    {
+        var credentials = await _credentialStore.GetAsync(account, cancellationToken);
+        if (credentials == null)
+            throw new InvalidOperationException($"No password saved for {account.EmailAddress.Address}. Add it under Settings > Accounts.");
+
+        await using var connection = await _connector.ConnectAsync(account, credentials, cancellationToken);
+
+        // Local changes go up first, so pulling server flags can't undo them
+        counters.QueuedFlagChanges += await _flagService.PushPendingAsync(account, connection, cancellationToken);
+        if (_draftService != null)
+        {
+            var drafts = await _draftService.PushPendingAsync(account, connection, cancellationToken);
+            counters.Changes += drafts.Pushed;
+        }
+
+        // After flag changes, which still address messages at their old place
+        if (_moveService != null)
+        {
+            counters.QueuedFlagChanges += await _moveService.PushPendingAsync(account, connection, cancellationToken);
+        }
+
+        counters.Changes += await SyncFoldersAsync(account, connection, cancellationToken);
+        await SyncAllFolderMessagesAsync(account, connection, counters, cancellationToken);
+    }
+
+    private async Task<int> SyncFoldersAsync(
+        MailAccount account,
+        IMailServerConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var remoteFolders = await connection.ListFoldersAsync(cancellationToken);
+        var local = (await _folderRepository.ListByAccountAsync(account.Id, cancellationToken))
+            .ToDictionary(folder => folder.FullName, StringComparer.Ordinal);
+
+        // Record what the server announces now; new folders start without a role
+        var folders = local.Values.ToList();
+        foreach (var remoteFolder in remoteFolders)
+        {
+            if (local.TryGetValue(remoteFolder.FullName, out var existing))
+            {
+                folders[folders.IndexOf(existing)] = existing with { Name = remoteFolder.Name, ServerRole = remoteFolder.Role };
+            }
+            else
+            {
+                folders.Add(new MailFolder(
+                    Guid.NewGuid(),
+                    account.Id,
+                    remoteFolder.Name,
+                    remoteFolder.FullName,
+                    MailFolderRole.Unknown,
+                    remoteFolder.Role));
+            }
+        }
+
+        // Roles are worked out again each time, so a server that starts announcing them is picked up
+        var changed = 0;
+        foreach (var folder in FolderRoles.Resolve(folders))
+        {
+            var before = local.GetValueOrDefault(folder.FullName);
+            if (before == folder)
+                continue;
+
+            await _folderRepository.UpsertAsync(folder, cancellationToken);
+            changed++;
+        }
+
+        return changed;
+    }
+
+    private async Task SyncAllFolderMessagesAsync(
+        MailAccount account,
+        IMailServerConnection connection,
+        SyncCounters counters,
+        CancellationToken cancellationToken)
+    {
+        var localFolders = await _folderRepository.ListByAccountAsync(account.Id, cancellationToken);
+
+        foreach (var localFolder in localFolders)
+        {
+            try
+            {
+                Console.WriteLine($"Syncing folder: {localFolder.Name} ({localFolder.FullName})");
+                await SyncFolderMessagesAsync(account, localFolder, connection, counters, cancellationToken);
+                Console.WriteLine($"✓ Synced folder: {localFolder.Name}");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Continue with next folder - don't let one bad folder kill the whole sync
+                Console.WriteLine($"✗ Failed to sync folder '{localFolder.Name}': {ex.Message}");
+            }
+        }
+    }
+
+    private async Task SyncFolderMessagesAsync(
+        MailAccount account,
+        MailFolder localFolder,
+        IMailServerConnection connection,
+        SyncCounters counters,
+        CancellationToken cancellationToken)
+    {
+        var syncState = await _folderRepository.GetSyncStateAsync(localFolder.Id, cancellationToken);
+        var remote = await connection.GetFolderStateAsync(localFolder.FullName, syncState, cancellationToken);
+        if (remote == null)
+            return;
+
+        // A new UIDVALIDITY means every UID we stored for this folder now points at nothing
+        // (or at a different message), so the local copy has to be rebuilt.
+        if (syncState != null && syncState.UidValidity != remote.UidValidity)
+        {
+            Console.WriteLine($"  UIDVALIDITY changed ({syncState.UidValidity} -> {remote.UidValidity}), resyncing folder");
+            await _messageRepository.DeleteByFolderAsync(localFolder.Id, cancellationToken);
+            counters.Changes++;
+        }
+
+        var remoteUids = remote.Uids.ToHashSet();
+        var existingUids = (await _messageRepository.GetUidsByFolderAsync(localFolder.Id, cancellationToken)).ToHashSet();
+
+        var deletedUids = existingUids.Where(uid => !remoteUids.Contains(uid)).ToList();
+        if (deletedUids.Count > 0)
+        {
+            Console.WriteLine($"  Removing {deletedUids.Count} message(s) deleted on the server");
+            await _messageRepository.DeleteByUidsAsync(localFolder.Id, deletedUids, cancellationToken);
+            counters.Changes += deletedUids.Count;
+        }
+
+        if (remote.Flags.Count > 0)
+        {
+            counters.Changes += await _messageRepository.UpdateFlagsAsync(localFolder.Id, remote.Flags, cancellationToken);
+        }
+
+        var downloaded = await DownloadNewMessagesAsync(account, localFolder, connection, remoteUids, existingUids, counters, cancellationToken);
+        counters.Changes += downloaded;
+        counters.Changes += await FetchMissingListHeadersAsync(localFolder, connection, cancellationToken);
+        if (localFolder.Role == MailFolderRole.Inbox)
+        {
+            counters.NewInboxMessages += downloaded;
+        }
+
+        // Saved after the flags are applied, so a failed sync re-fetches the same changes next time
+        await _folderRepository.SetSyncStateAsync(
+            localFolder.Id,
+            new MailFolderSyncState(remote.UidValidity, remote.HighestModSeq),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Messages cached before mailing-list headers were stored get them once, without downloading them again.
+    /// A message the server no longer returns is marked as having none, so it isn't asked for every sync.
+    /// </summary>
+    private async Task<int> FetchMissingListHeadersAsync(
+        MailFolder localFolder,
+        IMailServerConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var missing = await _messageRepository.GetUidsWithoutListHeadersAsync(localFolder.Id, cancellationToken);
+        if (missing.Count == 0)
+            return 0;
+
+        Console.WriteLine($"  Fetching mailing-list headers for {missing.Count} message(s)...");
+        foreach (var batch in missing.Chunk(ListHeaderBatchSize))
+        {
+            var fetched = (await connection.FetchListHeadersAsync(localFolder.FullName, batch, cancellationToken))
+                .ToDictionary(headers => headers.Uid);
+            var headers = batch
+                .Select(uid => fetched.GetValueOrDefault(uid) ?? new MailingListHeaders(uid, string.Empty, string.Empty))
+                .ToList();
+            await _messageRepository.SetListHeadersAsync(localFolder.Id, headers, cancellationToken);
+        }
+
+        return missing.Count;
+    }
+
+    private async Task<int> DownloadNewMessagesAsync(
+        MailAccount account,
+        MailFolder localFolder,
+        IMailServerConnection connection,
+        IReadOnlySet<uint> remoteUids,
+        IReadOnlySet<uint> existingUids,
+        SyncCounters counters,
+        CancellationToken cancellationToken)
+    {
+        // Newest first (UIDs increase over time), so the cap keeps recent mail
+        var newUids = remoteUids
+            .Where(uid => !existingUids.Contains(uid))
+            .OrderByDescending(uid => uid)
+            .ToList();
+
+        if (newUids.Count == 0)
+            return 0;
+
+        var uidsToSync = counters.IncludeHistory ? newUids : newUids.Take(MaxMessagesPerFolder).ToList();
+        counters.RemainingMessages += newUids.Count - uidsToSync.Count;
+        if (newUids.Count > uidsToSync.Count)
+        {
+            Console.WriteLine($"  Limiting sync to {MaxMessagesPerFolder} messages (folder has {newUids.Count} new messages)");
+        }
+
+        Console.WriteLine($"  Downloading {uidsToSync.Count} message(s)...");
+
+        var downloaded = 0;
+        foreach (var batch in uidsToSync.Chunk(DownloadBatchSize))
+        {
+            var remoteMessages = await connection.FetchMessagesAsync(localFolder.FullName, batch, cancellationToken);
+            foreach (var remoteMessage in remoteMessages)
+            {
+                var message = RemoteMessageMapping.ToLocal(remoteMessage, account.Id, localFolder.Id);
+                await _messageRepository.AddAsync(message, cancellationToken);
+                if (_attachmentService != null)
+                {
+                    await _attachmentService.StoreAsync(message.Id, remoteMessage.Attachments, cancellationToken);
+                }
+            }
+
+            downloaded += remoteMessages.Count;
+        }
+
+        return downloaded;
+    }
+}

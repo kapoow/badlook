@@ -1,0 +1,39 @@
+/* The same font as sent mail (MailHtml.BodyStyle), so what is written is what is sent.
+   Colours follow the palette in App.axaml. */
+html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--surface, #ffffff);
+}
+
+#editor {
+    min-height: 100%;
+    box-sizing: border-box;
+    padding: 12px 0 16px 0;
+    outline: none;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: var(--size, 14px);
+    line-height: 1.45;
+    color: var(--ink, #1b1f24);
+    overflow-wrap: break-word;
+}
+
+#editor blockquote {
+    margin: 6px 0;
+    padding-left: 12px;
+    border-left: 3px solid var(--divider, #e5e7eb);
+    color: var(--ink, #4b5563);
+}
+
+#editor a {
+    color: var(--accent, #2f6fed);
+}
+
+#editor img {
+    max-width: 100%;
+}
+
+#editor ul, #editor ol {
+    margin: 4px 0;
+    padding-left: 24px;
+}

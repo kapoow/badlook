@@ -1,0 +1,408 @@
+using Badlook.Core.Accounts;
+using Badlook.Core.Mail;
+
+namespace Badlook.Sync;
+
+/// <param name="Pushed">Drafts brought up to date on the server (uploaded or removed).</param>
+/// <param name="Remaining">Drafts still waiting for the server.</param>
+public sealed record DraftPushResult(int Pushed, int Remaining);
+
+/// <summary>
+/// Drafts: saved locally first, then copied to the account's Drafts folder, replacing the
+/// previous copy. Server work that fails (offline) stays pending and is retried by the next sync.
+/// </summary>
+public sealed class MailDraftService
+{
+    private readonly IAccountRepository _accountRepository;
+    private readonly IMailFolderRepository _folderRepository;
+    private readonly IMailMessageRepository _messageRepository;
+    private readonly IDraftRepository _draftRepository;
+    private readonly IMailServerConnector _connector;
+    private readonly ICredentialStore _credentialStore;
+    private readonly MailAttachmentService? _attachmentService;
+
+    // One server update at a time, so two uploads of a draft can't leave the older one behind
+    private readonly SemaphoreSlim _serverLock = new(1, 1);
+
+    public MailDraftService(
+        IAccountRepository accountRepository,
+        IMailFolderRepository folderRepository,
+        IMailMessageRepository messageRepository,
+        IDraftRepository draftRepository,
+        IMailServerConnector connector,
+        ICredentialStore credentialStore,
+        MailAttachmentService? attachmentService = null)
+    {
+        _accountRepository = accountRepository;
+        _folderRepository = folderRepository;
+        _messageRepository = messageRepository;
+        _draftRepository = draftRepository;
+        _connector = connector;
+        _credentialStore = credentialStore;
+        _attachmentService = attachmentService;
+    }
+
+    /// <summary>
+    /// Saves the draft locally as a new revision (creating it if needed). Fast; no network.
+    /// </summary>
+    public Task SaveAsync(DraftContent content, CancellationToken cancellationToken = default)
+    {
+        return _draftRepository.SaveContentAsync(content, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<AttachmentData>> ListAttachmentsAsync(Guid draftId, CancellationToken cancellationToken = default)
+    {
+        return _draftRepository.ListAttachmentsAsync(draftId, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<Draft>> ListOpenAsync(CancellationToken cancellationToken = default)
+    {
+        return _draftRepository.ListOpenAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Closed drafts of the account that only exist locally so far (not yet uploaded).
+    /// </summary>
+    public Task<IReadOnlyList<Draft>> ListLocalOnlyAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        return _draftRepository.ListClosedByAccountAsync(accountId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Marks the draft open again (e.g. picked from the Drafts folder) and returns it.
+    /// </summary>
+    public async Task<Draft?> ReopenAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var draft = await _draftRepository.GetAsync(id, cancellationToken);
+        if (draft == null || draft.IsDeleted)
+            return null;
+
+        await _draftRepository.SetOpenAsync(id, true, cancellationToken);
+        return draft with { IsOpen = true };
+    }
+
+    /// <summary>
+    /// Continues a draft from its copy in a Drafts folder: Badlook's local draft when there is one,
+    /// otherwise a new local draft. A draft written in another mail program is replaced on the
+    /// server by this one once it is saved.
+    /// </summary>
+    public async Task<Draft?> OpenFromMessageAsync(Guid messageId, CancellationToken cancellationToken = default)
+    {
+        var message = await _messageRepository.GetByIdAsync(messageId, cancellationToken);
+        if (message == null)
+            return null;
+
+        if (message.DraftId is { } draftId && await _draftRepository.GetAsync(draftId, cancellationToken) is { } local)
+        {
+            return await ReopenAsync(local.Id, cancellationToken);
+        }
+
+        var isOurs = message.DraftId != null;
+        var draft = new Draft(
+            message.DraftId ?? Guid.NewGuid(),
+            message.AccountId,
+            EmailAddressList.Format(message.To),
+            EmailAddressList.Format(message.Cc),
+            EmailAddressList.Format(message.Bcc),
+            message.Subject,
+            MailComposer.GetPlainTextBody(message),
+            message.InReplyTo,
+            message.References ?? [],
+            SourceKey: null,
+            IsOpen: true,
+            Revision: 0,
+            UploadedRevision: 0,
+            UploadedFolderId: isOurs ? message.FolderId : null,
+            ReplacesFolderId: isOurs ? null : message.FolderId,
+            ReplacesUid: isOurs ? null : message.ImapUid,
+            IsDeleted: false,
+            DateTimeOffset.UtcNow,
+            string.IsNullOrWhiteSpace(message.BodyHtml) ? null : MailHtml.ExtractBody(message.BodyHtml));
+
+        // The server copy's attachments carry over; throws if they can't be fetched (offline)
+        var attachments = message.HasAttachments && _attachmentService != null
+            ? await _attachmentService.GetAttachmentDataAsync(message.Id, cancellationToken)
+            : [];
+
+        await _draftRepository.AddAsync(draft, attachments, cancellationToken);
+        return draft;
+    }
+
+    /// <summary>
+    /// The composer was closed. A draft the server has in full then only lives in the Drafts folder;
+    /// otherwise it is kept locally until it has been uploaded.
+    /// </summary>
+    public async Task CloseAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var draft = await _draftRepository.GetAsync(id, cancellationToken);
+        if (draft == null || draft.IsDeleted)
+            return;
+
+        if (!draft.NeedsUpload && draft.UploadedFolderId != null)
+        {
+            await _draftRepository.DeleteAsync(id, cancellationToken);
+        }
+        else
+        {
+            await _draftRepository.SetOpenAsync(id, false, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Deletes the draft (discarded, or sent). Its server copy is removed by <see cref="TryPushAsync"/> or the next sync.
+    /// </summary>
+    public async Task DiscardAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var draft = await _draftRepository.GetAsync(id, cancellationToken);
+        if (draft == null)
+            return;
+
+        if (draft.HasServerCopy)
+        {
+            await _draftRepository.MarkDeletedAsync(id, cancellationToken);
+        }
+        else
+        {
+            await _draftRepository.DeleteAsync(id, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Brings the draft's server copy up to date now (upload, or removal of a deleted draft).
+    /// Returns false if it stays pending (offline, no Drafts folder known yet). Never throws.
+    /// </summary>
+    public async Task<bool> TryPushAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await _serverLock.WaitAsync(cancellationToken);
+        var connections = new ConnectionCache(this, borrowed: null);
+        try
+        {
+            var draft = await _draftRepository.GetAsync(id, cancellationToken);
+            return draft == null || await PushAsync(draft, connections, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Console.WriteLine($"Draft {id} stays pending: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            await connections.DisposeAsync();
+            _serverLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Pushes the account's pending drafts over an open connection (during sync).
+    /// </summary>
+    public async Task<DraftPushResult> PushPendingAsync(
+        MailAccount account,
+        IMailServerConnection connection,
+        CancellationToken cancellationToken = default)
+    {
+        await _serverLock.WaitAsync(cancellationToken);
+        var connections = new ConnectionCache(this, (account.Id, connection));
+        try
+        {
+            var drafts = await _draftRepository.ListPendingByAccountAsync(account.Id, cancellationToken);
+            var pushed = 0;
+            var remaining = 0;
+
+            foreach (var draft in drafts)
+            {
+                try
+                {
+                    if (await PushAsync(draft, connections, cancellationToken))
+                    {
+                        pushed++;
+                    }
+                    else
+                    {
+                        remaining++;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Console.WriteLine($"  Draft {draft.Id} stays pending: {ex.Message}");
+                    remaining++;
+                }
+            }
+
+            return new DraftPushResult(pushed, remaining);
+        }
+        finally
+        {
+            await connections.DisposeAsync();
+            _serverLock.Release();
+        }
+    }
+
+    private async Task<bool> PushAsync(Draft draft, ConnectionCache connections, CancellationToken cancellationToken)
+    {
+        if (draft.IsDeleted)
+        {
+            if (draft.UploadedFolderId is { } uploadedFolder)
+            {
+                var replacedHere = draft.ReplacesFolderId == uploadedFolder ? draft.ReplacesUid : null;
+                await RemoveFromServerAsync(uploadedFolder, draft.Id, replacedHere, connections, cancellationToken);
+            }
+
+            if (draft.ReplacesFolderId is { } replacedFolder && replacedFolder != draft.UploadedFolderId)
+            {
+                await RemoveFromServerAsync(replacedFolder, draft.Id, draft.ReplacesUid, connections, cancellationToken);
+            }
+
+            await _draftRepository.DeleteAsync(draft.Id, cancellationToken);
+            return true;
+        }
+
+        if (!draft.NeedsUpload)
+            return true;
+
+        var account = await _accountRepository.GetByIdAsync(draft.AccountId!.Value, cancellationToken);
+        var folder = account == null
+            ? null
+            : await _folderRepository.GetByRoleAsync(account.Id, MailFolderRole.Drafts, cancellationToken);
+        if (account == null || folder == null)
+        {
+            Console.WriteLine($"Draft {draft.Id} stays local: no Drafts folder known for its account yet");
+            return false;
+        }
+
+        var connection = await connections.GetAsync(account, cancellationToken);
+        if (connection == null)
+            return false;
+
+        // The sender changed to another account: its old copies go
+        if (draft.UploadedFolderId is { } oldFolder && oldFolder != folder.Id)
+        {
+            await RemoveFromServerAsync(oldFolder, draft.Id, null, connections, cancellationToken);
+        }
+
+        if (draft.ReplacesFolderId is { } otherFolder && otherFolder != folder.Id)
+        {
+            await RemoveFromServerAsync(otherFolder, draft.Id, draft.ReplacesUid, connections, cancellationToken);
+        }
+
+        var attachments = await _draftRepository.ListAttachmentsAsync(draft.Id, cancellationToken);
+        var result = await connection.SaveDraftAsync(
+            folder.FullName,
+            ToOutgoingMessage(draft, account, attachments),
+            draft.Id,
+            draft.ReplacesFolderId == folder.Id ? draft.ReplacesUid : null,
+            cancellationToken);
+
+        await UpdateLocalCopyAsync(account, folder, connection, result, cancellationToken);
+        await _draftRepository.MarkUploadedAsync(draft.Id, draft.Revision, folder.Id, cancellationToken);
+        Console.WriteLine($"Saved draft '{draft.Subject}' to {folder.FullName} of {account.EmailAddress.Address}");
+
+        // A closed draft lives on in the Drafts folder once the server has all of it
+        var current = await _draftRepository.GetAsync(draft.Id, cancellationToken);
+        if (current is { IsOpen: false, IsDeleted: false } && !current.NeedsUpload)
+        {
+            await _draftRepository.DeleteAsync(draft.Id, cancellationToken);
+        }
+
+        return true;
+    }
+
+    private async Task RemoveFromServerAsync(
+        Guid folderId,
+        Guid draftId,
+        uint? uid,
+        ConnectionCache connections,
+        CancellationToken cancellationToken)
+    {
+        var folder = await _folderRepository.GetByIdAsync(folderId, cancellationToken);
+        var account = folder == null ? null : await _accountRepository.GetByIdAsync(folder.AccountId, cancellationToken);
+        if (folder == null || account == null)
+            return; // Gone locally, so nothing left to clean up
+
+        var connection = await connections.GetAsync(account, cancellationToken)
+                         ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
+
+        var removed = await connection.DeleteDraftAsync(folder.FullName, draftId, uid, cancellationToken);
+        await _messageRepository.DeleteByUidsAsync(folder.Id, removed, cancellationToken);
+    }
+
+    /// <summary>
+    /// Mirrors the server change in the local Drafts folder right away, instead of waiting for a sync.
+    /// </summary>
+    private async Task UpdateLocalCopyAsync(
+        MailAccount account,
+        MailFolder folder,
+        IMailServerConnection connection,
+        DraftSaveResult result,
+        CancellationToken cancellationToken)
+    {
+        await _messageRepository.DeleteByUidsAsync(folder.Id, result.RemovedUids, cancellationToken);
+
+        if (result.Uid is not { } uid)
+            return;
+
+        var fetched = await connection.FetchMessagesAsync(folder.FullName, [uid], cancellationToken);
+        foreach (var remote in fetched)
+        {
+            var message = RemoteMessageMapping.ToLocal(remote, account.Id, folder.Id);
+            await _messageRepository.UpsertAsync(message, cancellationToken);
+            if (_attachmentService != null)
+            {
+                await _attachmentService.StoreAsync(message.Id, remote.Attachments, cancellationToken);
+            }
+        }
+    }
+
+    private static OutgoingMailMessage ToOutgoingMessage(Draft draft, MailAccount account, IReadOnlyList<AttachmentData> attachments)
+    {
+        // Half-typed recipients are kept in the local draft but left out of the server copy
+        return new OutgoingMailMessage(
+            new EmailAddress(account.EmailAddress.Address, account.DisplayName),
+            EmailAddressList.ParseValid(draft.To),
+            EmailAddressList.ParseValid(draft.Cc),
+            EmailAddressList.ParseValid(draft.Bcc),
+            draft.Subject.Trim(),
+            draft.Body,
+            draft.InReplyTo,
+            draft.References,
+            attachments,
+            draft.BodyHtml);
+    }
+
+    /// <summary>
+    /// Connections opened while pushing, one per account; a borrowed one (from sync) is not closed here.
+    /// </summary>
+    private sealed class ConnectionCache(MailDraftService service, (Guid AccountId, IMailServerConnection Connection)? borrowed) : IAsyncDisposable
+    {
+        private readonly Dictionary<Guid, IMailServerConnection> _opened = [];
+
+        public async Task<IMailServerConnection?> GetAsync(MailAccount account, CancellationToken cancellationToken)
+        {
+            if (borrowed is { } loan && loan.AccountId == account.Id)
+                return loan.Connection;
+
+            if (_opened.TryGetValue(account.Id, out var existing))
+                return existing;
+
+            var credentials = await service._credentialStore.GetAsync(account, cancellationToken);
+            if (credentials == null)
+            {
+                Console.WriteLine($"Drafts for {account.EmailAddress.Address} stay local: no credentials configured");
+                return null;
+            }
+
+            var connection = await service._connector.ConnectAsync(account, credentials, cancellationToken);
+            _opened[account.Id] = connection;
+            return connection;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var connection in _opened.Values)
+            {
+                await connection.DisposeAsync();
+            }
+
+            _opened.Clear();
+        }
+    }
+}

@@ -1,0 +1,159 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="Badlook.UI.App"
+             xmlns:local="using:Badlook.UI"
+             RequestedThemeVariant="Light">
+
+    <Application.DataTemplates>
+        <local:ViewLocator/>
+    </Application.DataTemplates>
+
+    <Application.Resources>
+        <!-- Palette -->
+        <x:Double x:Key="BaseFontSize">14</x:Double>
+        <x:Double x:Key="ReadingFontSize">14.5</x:Double>
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="SidebarBrush" Color="#F6F7F9"/>
+        <SolidColorBrush x:Key="DividerBrush" Color="#E5E7EB"/>
+        <SolidColorBrush x:Key="RowDividerBrush" Color="#F0F1F4"/>
+        <SolidColorBrush x:Key="HoverBrush" Color="#EEF0F3"/>
+        <SolidColorBrush x:Key="SelectedBrush" Color="#E7EEFD"/>
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#1B1F24"/>
+        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#4B5563"/>
+        <SolidColorBrush x:Key="TextMutedBrush" Color="#8B93A1"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#2F6FED"/>
+        <SolidColorBrush x:Key="ButtonTintBrush"/>
+        <SolidColorBrush x:Key="ButtonOutlineBrush"/>
+        <SolidColorBrush x:Key="ErrorBrush" Color="#B42318"/>
+        <SolidColorBrush x:Key="SuccessBrush" Color="#1F9D6B"/>
+        <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="OnAccentHoverBrush" Color="#26FFFFFF"/>
+        <SolidColorBrush x:Key="InactiveHeaderBrush" Color="#6B7A99"/>
+        <SolidColorBrush x:Key="BackdropBrush" Color="#590F172A"/>
+        <BoxShadows x:Key="FloatingShadow">0 6 24 0 #38000000</BoxShadows>
+
+        <!-- Fluent's accent buttons pick these up -->
+        <Color x:Key="SystemAccentColor">#2F6FED</Color>
+        <Color x:Key="SystemAccentColorDark1">#2A63D4</Color>
+        <Color x:Key="SystemAccentColorDark2">#2557BC</Color>
+        <Color x:Key="SystemAccentColorLight1">#4A82F0</Color>
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+        <materialIcons:MaterialIconStyles />
+        <Style Selector="Window">
+            <Setter Property="FontSize" Value="{DynamicResource BaseFontSize}"/>
+        </Style>
+
+        <!-- Quiet buttons: no fill until hovered -->
+        <Style Selector="Button.subtle">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+        <Style Selector="Button.subtle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource HoverBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="Button.subtle:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource DividerBrush}"/>
+        </Style>
+        <!-- A formatting button whose format is on at the cursor (bold, list, ...) -->
+        <Style Selector="Button.subtle.on">
+            <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.accent">
+            <Setter Property="Foreground" Value="{StaticResource OnAccentBrush}"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+
+        <!-- List rows: soft hover and selection instead of Fluent's defaults -->
+        <Style Selector="ListBox.quiet">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="ListBox.quiet ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+        <Style Selector="ListBox.quiet ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource HoverBrush}"/>
+        </Style>
+        <Style Selector="ListBox.quiet ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+        </Style>
+        <Style Selector="ListBox.quiet ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+        </Style>
+        <Style Selector="ListBox.quiet ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+        </Style>
+        <Style Selector="ListBox.quiet ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource SelectedBrush}"/>
+        </Style>
+        <Style Selector="ListBox.quiet ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        </Style>
+
+        <!-- Sidebar rows are rounded pills -->
+        <Style Selector="ListBox.sidebar ListBoxItem">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Margin" Value="0,1"/>
+        </Style>
+
+        <!-- Attachment chips -->
+        <Style Selector="Border.chip">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource DividerBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="ClipToBounds" Value="True"/>
+        </Style>
+
+        <!-- Floating panels (drafts) -->
+        <Style Selector="Border.floating">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+            <Setter Property="BoxShadow" Value="{StaticResource FloatingShadow}"/>
+            <Setter Property="ClipToBounds" Value="True"/>
+        </Style>
+        <Style Selector="Border.panelHeader">
+            <Setter Property="Background" Value="{StaticResource InactiveHeaderBrush}"/>
+        </Style>
+        <Style Selector="Border.panelHeader.active">
+            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+        </Style>
+
+        <!-- Icon buttons on an accent-coloured header -->
+        <Style Selector="Button.onAccent">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource OnAccentBrush}"/>
+            <Setter Property="Padding" Value="6"/>
+            <Setter Property="CornerRadius" Value="4"/>
+        </Style>
+        <Style Selector="Button.onAccent:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource OnAccentHoverBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.onAccent:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource OnAccentHoverBrush}"/>
+        </Style>
+
+        <!-- Borderless fields for the compose form -->
+        <Style Selector="TextBox.bare">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="0,8"/>
+        </Style>
+        <Style Selector="TextBox.bare:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="TextBox.bare:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+    </Application.Styles>
+</Application>

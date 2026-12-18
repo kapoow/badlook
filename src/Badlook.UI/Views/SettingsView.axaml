@@ -1,0 +1,152 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Badlook.UI.ViewModels"
+        xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+        x:Class="Badlook.UI.Views.SettingsView"
+        x:DataType="vm:SettingsViewModel"
+        Background="{StaticResource SurfaceBrush}">
+
+    <UserControl.Styles>
+        <Style Selector="ListBox.sidebar ListBoxItem">
+            <Setter Property="Padding" Value="16,9"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,8,0,0"/>
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="48,*">
+        <Border BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1" Padding="12,0,18,0">
+            <DockPanel>
+                <Button x:Name="BackButton" DockPanel.Dock="Left" Classes="subtle" Click="Back_Click" ToolTip.Tip="Back (Esc)">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <icons:MaterialIcon Kind="ArrowLeft" Width="16" Height="16"/>
+                        <TextBlock Text="Back"/>
+                    </StackPanel>
+                </Button>
+                <Button DockPanel.Dock="Right" Classes="accent" Content="Save" Padding="18,6" Click="Save_Click"/>
+                <TextBlock Text="Settings" FontSize="18" FontWeight="SemiBold" Margin="14,0"
+                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}"/>
+            </DockPanel>
+        </Border>
+        <Grid Grid.Row="1" ColumnDefinitions="232,*">
+            <Border Background="{StaticResource SidebarBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,1,0">
+                <ListBox x:Name="Sections" Classes="quiet sidebar" SelectedIndex="0" Margin="6,10">
+                    <ListBoxItem Content="All settings"/>
+                    <ListBoxItem Content="Accounts" IsVisible="{Binding CanManageAccounts}"/>
+                    <ListBoxItem Content="Composing"/>
+                    <ListBoxItem Content="Sync"/>
+                </ListBox>
+            </Border>
+            <ScrollViewer Grid.Column="1" x:Name="Preferences">
+                <Grid Margin="28,26" x:Name="AvailableSpace">
+                    <StackPanel Spacing="26" MaxWidth="720" HorizontalAlignment="Left" Width="{Binding #AvailableSpace.Bounds.Width}">
+                        <!-- Accounts: changes here are saved right away -->
+                        <StackPanel x:Name="AccountsSection">
+                            <TextBlock Classes="section" Text="Accounts"/>
+                            <ItemsControl ItemsSource="{Binding AccountRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:AccountRowViewModel">
+                                        <Border BorderBrush="{StaticResource RowDividerBrush}" BorderThickness="0,0,0,1" Padding="0,8">
+                                            <Panel>
+                                                <DockPanel IsVisible="{Binding IsNotConfirmingRemove}">
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                                        <Button Classes="subtle" Content="Edit" Click="EditAccount_Click" Padding="10,4"/>
+                                                        <Button Classes="subtle" Command="{Binding RemoveCommand}" ToolTip.Tip="Remove account" Padding="7">
+                                                            <icons:MaterialIcon Kind="DeleteOutline" Width="16" Height="16"/>
+                                                        </Button>
+                                                    </StackPanel>
+                                                    <Ellipse Width="8" Height="8" Fill="{Binding AccountBrush}" VerticalAlignment="Center" Margin="2,0,10,0"/>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Address}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                                <DockPanel IsVisible="{Binding IsConfirmingRemove}">
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Button Classes="subtle" Content="Cancel" Command="{Binding CancelRemoveCommand}"/>
+                                                        <Button Classes="accent" Content="Remove" Command="{Binding ConfirmRemoveCommand}" IsEnabled="{Binding !IsRemoving}"/>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding RemoveQuestion}" TextWrapping="Wrap" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                </DockPanel>
+                                            </Panel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Classes="subtle" Click="AddAccount_Click" Margin="-8,6,0,0" HorizontalAlignment="Left">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <icons:MaterialIcon Kind="Plus" Width="16" Height="16"/>
+                                    <TextBlock Text="Add account" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Composing -->
+                        <StackPanel x:Name="ComposingSection">
+                            <TextBlock Classes="section" Text="Composing"/>
+                            <TextBlock Classes="label" Text="New message in All inboxes sends from"/>
+                            <ComboBox ItemsSource="{Binding SenderModes}"
+                                      SelectedItem="{Binding SelectedSenderMode, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SenderModeOption">
+                                        <TextBlock Text="{Binding Display}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <ComboBox ItemsSource="{Binding Accounts}"
+                                      SelectedItem="{Binding SelectedFixedAccount, Mode=TwoWay}"
+                                      IsVisible="{Binding ShowFixedAccount}"
+                                      Margin="0,8,0,0">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SenderAccountOption">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Ellipse Width="8" Height="8" Fill="{Binding AccountBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Display}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Classes="hint"
+                                       Text="In an account's own folders, a new message always uses that account. Replies and forwards use the account the message arrived in."/>
+                        </StackPanel>
+
+                        <!-- Sync -->
+                        <StackPanel x:Name="SyncSection">
+                            <TextBlock Classes="section" Text="Sync"/>
+                            <TextBlock Classes="label" Text="Check for new mail"/>
+                            <ComboBox ItemsSource="{Binding SyncIntervals}"
+                                      SelectedItem="{Binding SelectedSyncInterval, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SyncIntervalOption">
+                                        <TextBlock Text="{Binding Display}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Classes="hint"
+                                       Text="Only while Badlook is open."/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

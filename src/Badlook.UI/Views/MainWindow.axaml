@@ -1,0 +1,812 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Badlook.UI.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+        xmlns:views="using:Badlook.UI.Views"
+        mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
+        x:Class="Badlook.UI.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Width="1280"
+        Height="800"
+        MinWidth="900"
+        MinHeight="560"
+        Icon="/Assets/avalonia-logo.ico"
+        Background="{StaticResource SurfaceBrush}"
+        Title="Badlook">
+
+    <Design.DataContext>
+        <vm:MainWindowViewModel/>
+    </Design.DataContext>
+
+    <Grid RowDefinitions="48,*">
+
+        <!-- Top bar -->
+        <Border Grid.Row="0"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="18,0,10,0">
+            <Grid ColumnDefinitions="*,1.6*,*">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock
+                               Text="Badlook"
+                               FontSize="17"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"/>
+                    <Button x:Name="AppMenu" Classes="subtle"
+                            Margin="8,0,0,0" Padding="6" VerticalAlignment="Center"
+                            ToolTip.Tip="Application menu" AutomationProperties.Name="Application menu">
+                        <icons:MaterialIcon Kind="Menu" Width="18" Height="18"/>
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                                <MenuItem Header="Settings" Click="SettingsButton_Click"
+                                          IsEnabled="{Binding CanOpenSettings}" InputGesture="Ctrl+OemComma">
+                                    <MenuItem.Icon><icons:MaterialIcon Kind="CogOutline"/></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Keyboard shortcuts" Click="Shortcuts_Click">
+                                    <MenuItem.Icon><icons:MaterialIcon Kind="KeyboardOutline"/></MenuItem.Icon>
+                                </MenuItem>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
+                <Panel Grid.Column="1" IsVisible="{Binding #Mailbox.IsVisible}" Margin="12,0">
+                    <TextBox x:Name="FindBox" MaxWidth="440" VerticalAlignment="Center"
+                             IsVisible="{Binding !ShowWelcome}" IsEnabled="{Binding ShowContent}"
+                             Text="{Binding SearchText, Mode=TwoWay}" MaxLength="1024"
+                             PlaceholderText="Search mail — from:jane has:attachment" PlaceholderForeground="{StaticResource TextMutedBrush}"
+                             AutomationProperties.Name="Search all synced mail"
+                             ToolTip.Tip="Search all synced mail · Enter to search · F3 to find in this list"
+                             Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource DividerBrush}"
+                             Foreground="{StaticResource TextPrimaryBrush}" CornerRadius="3"
+                             Padding="4,5" KeyDown="FindBox_KeyDown" TextChanged="FindBox_TextChanged">
+                        <TextBox.InnerLeftContent>
+                            <Button Classes="subtle" Padding="7,4" Click="Search_Click"
+                                    AutomationProperties.Name="Search mail" ToolTip.Tip="Search mail (Enter)">
+                                <icons:MaterialIcon Kind="Magnify" Width="17" Height="17"/>
+                            </Button>
+                        </TextBox.InnerLeftContent>
+                        <TextBox.InnerRightContent>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="NoMatch" Text="No match" IsVisible="False"
+                                           Foreground="{StaticResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center"/>
+                                <Button Classes="subtle" Padding="7,4" Click="ClearSearch_Click"
+                                        IsVisible="{Binding #FindBox.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                        AutomationProperties.Name="Clear search" ToolTip.Tip="Clear search (Esc)">
+                                    <icons:MaterialIcon Kind="Close" Width="15" Height="15"/>
+                                </Button>
+                                <Button Classes="subtle" Padding="7,4" ToolTip.Tip="Search filters"
+                                        AutomationProperties.Name="Search filters">
+                                    <icons:MaterialIcon Kind="Tune" Width="16" Height="16"/>
+                                    <Button.Flyout>
+                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                            <MenuItem Header="From" Tag="from:" Click="Filter_Click"/>
+                                            <MenuItem Header="To" Tag="to:" Click="Filter_Click"/>
+                                            <MenuItem Header="Cc" Tag="cc:" Click="Filter_Click"/>
+                                            <MenuItem Header="Subject" Tag="subject:" Click="Filter_Click"/>
+                                            <MenuItem Header="Body" Tag="body:" Click="Filter_Click"/>
+                                            <MenuItem Header="Folder" Tag="in:" Click="Filter_Click"/>
+                                            <MenuItem Header="Account" Tag="account:" Click="Filter_Click"/>
+                                            <MenuItem Header="Attachment name" Tag="filename:" Click="Filter_Click"/>
+                                            <Separator/>
+                                            <MenuItem Header="Has attachment" Tag="has:attachment" Click="Filter_Click"/>
+                                            <MenuItem Header="Unread" Tag="is:unread" Click="Filter_Click"/>
+                                            <MenuItem Header="Read" Tag="is:read" Click="Filter_Click"/>
+                                            <MenuItem Header="Flagged" Tag="is:flagged" Click="Filter_Click"/>
+                                            <Separator/>
+                                            <MenuItem Header="After or on" Tag="after:" Click="Filter_Click"/>
+                                            <MenuItem Header="Before" Tag="before:" Click="Filter_Click"/>
+                                            <MenuItem Header="On date" Tag="on:" Click="Filter_Click"/>
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </StackPanel>
+                        </TextBox.InnerRightContent>
+                    </TextBox>
+                </Panel>
+                <DockPanel Grid.Column="2" IsVisible="{Binding #Mailbox.IsVisible}">
+                    <Button DockPanel.Dock="Right"
+                            Classes="subtle"
+                            Click="SyncButton_Click"
+                            IsEnabled="{Binding !IsSyncing}"
+                            ToolTip.Tip="Check for new mail"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <icons:MaterialIcon Kind="Sync" Width="17" Height="17"/>
+                            <TextBlock Text="{Binding SyncButtonText}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding SearchError}" ToolTip.Tip="{Binding SearchError}"
+                               IsVisible="{Binding SearchError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource ErrorBrush}"
+                               FontSize="12" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding StatusText}" ToolTip.Tip="{Binding StatusText}"
+                               IsVisible="{Binding SearchError, Converter={x:Static StringConverters.IsNullOrEmpty}}"
+                               FontSize="12"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Right"
+                               Margin="0,0,10,0"/>
+                </DockPanel>
+            </Grid>
+        </Border>
+
+        <ContentControl Grid.Row="1" x:Name="SettingsHost" IsVisible="False"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <Panel Grid.Row="1" x:Name="Mailbox">
+        <!-- Panes. The 1px columns show the grid background as dividers; splitters overlap them for an easier grab. -->
+        <Grid ColumnDefinitions="232,1,380,1,*"
+              Background="{StaticResource DividerBrush}"
+              IsVisible="{Binding ShowContent}">
+
+            <!-- Sidebar -->
+            <Grid Grid.Column="0"
+                  RowDefinitions="Auto,*"
+                  Background="{StaticResource SidebarBrush}">
+                <Button Classes="accent"
+                        Command="{Binding NewMessageCommand}"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        Padding="0,9"
+                        Margin="12,14,12,10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <icons:MaterialIcon Kind="PencilOutline" Width="17" Height="17"/>
+                        <TextBlock Text="New message" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <ListBox Grid.Row="1"
+                         Classes="quiet sidebar"
+                         ItemsSource="{Binding Folders}"
+                         SelectedItem="{Binding SelectedFolder, Mode=TwoWay}"
+                         Padding="8,0,8,12">
+                    <ListBox.Styles>
+                        <!-- Account headings are labels, not selectable rows -->
+                        <Style Selector="ListBoxItem" x:DataType="vm:FolderItemViewModel">
+                            <Setter Property="IsHitTestVisible" Value="{Binding IsSelectable}"/>
+                            <Setter Property="Focusable" Value="{Binding IsSelectable}"/>
+                        </Style>
+                    </ListBox.Styles>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:FolderItemViewModel">
+                            <Panel>
+                                <!-- Account heading -->
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="7"
+                                            Margin="8,14,8,4"
+                                            IsVisible="{Binding IsHeader}">
+                                    <Ellipse Width="8"
+                                             Height="8"
+                                             Fill="{Binding AccountBrush}"
+                                             VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+
+                                <!-- Unified inbox or folder -->
+                                <Grid ColumnDefinitions="Auto,*,Auto"
+                                      Height="32"
+                                      Margin="{Binding Indent}"
+                                      IsVisible="{Binding IsSelectable}">
+                                    <icons:MaterialIcon Kind="{Binding IconKind}"
+                                                       Width="17"
+                                                       Height="17"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="8,0,10,0"/>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Name}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding CountText}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource AccentBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,10,0"/>
+                                </Grid>
+                            </Panel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+
+            <!-- Message list -->
+            <Grid Grid.Column="2"
+                  RowDefinitions="Auto,*,Auto"
+                  Background="{StaticResource SurfaceBrush}">
+                <DockPanel Margin="20,12,12,8">
+                    <Button DockPanel.Dock="Right" Classes="subtle" Content="Close" Click="ClearSearch_Click"
+                            IsVisible="{Binding ShowingSearch}" ToolTip.Tip="Return to folder (Esc)"/>
+                    <Button DockPanel.Dock="Right" Classes="subtle" Content="?"
+                            ToolTip.Tip="Keyboard shortcuts (?)" Click="Shortcuts_Click"/>
+                    <TextBlock Text="{Binding MessageListTitle}" VerticalAlignment="Center"
+                               FontSize="17" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimaryBrush}"
+                               TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+
+                <ListBox Grid.Row="1" x:Name="MessageList"
+                         Classes="quiet"
+                         ItemsSource="{Binding Messages}"
+                         SelectedItem="{Binding SelectedMessage, Mode=TwoWay}">
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="ContextMenu">
+                                <ContextMenu>
+                                    <MenuItem Header="Mark as read"
+                                              Command="{Binding $parent[Window].DataContext.MarkAsReadCommand}"
+                                              CommandParameter="{Binding}"/>
+                                    <MenuItem Header="Mark as unread"
+                                              Command="{Binding $parent[Window].DataContext.MarkAsUnreadCommand}"
+                                              CommandParameter="{Binding}"/>
+                                    <Separator/>
+                                    <MenuItem Header="Archive"
+                                              Command="{Binding $parent[Window].DataContext.ArchiveCommand}"
+                                              CommandParameter="{Binding}"/>
+                                    <MenuItem Header="Delete"
+                                              Command="{Binding $parent[Window].DataContext.DeleteCommand}"
+                                              CommandParameter="{Binding}"/>
+                                </ContextMenu>
+                            </Setter>
+                        </Style>
+                    </ListBox.Styles>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:MessageListItemViewModel">
+                            <Border BorderBrush="{StaticResource RowDividerBrush}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="10,11,18,11">
+                                <Grid ColumnDefinitions="14,*,Auto"
+                                      RowDefinitions="Auto,Auto,Auto,Auto">
+                                    <!-- Unread dot -->
+                                    <Ellipse Width="7"
+                                             Height="7"
+                                             Fill="{StaticResource AccentBrush}"
+                                             VerticalAlignment="Center"
+                                             HorizontalAlignment="Left"
+                                             IsVisible="{Binding IsUnread}"/>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding ListSender}"
+                                               FontWeight="{Binding TitleWeight}"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding DateText}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0"/>
+                                    <StackPanel Grid.Row="1"
+                                                Grid.Column="1"
+                                                Grid.ColumnSpan="2"
+                                                Orientation="Horizontal"
+                                                Spacing="5"
+                                                Margin="0,3,0,0">
+                                        <icons:MaterialIcon Kind="Paperclip"
+                                                           Width="13"
+                                                           Height="13"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           IsVisible="{Binding HasAttachments}"/>
+                                        <TextBlock Text="{Binding Subject}"
+                                                   FontWeight="{Binding TitleWeight}"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Row="2"
+                                               Grid.Column="1"
+                                               Grid.ColumnSpan="2"
+                                               Text="{Binding PreviewText}"
+                                               FontSize="12.5"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,3,0,0"/>
+                                    <!-- Account in the unified inbox, folder and account in search -->
+                                    <StackPanel Grid.Row="3"
+                                                Grid.Column="1"
+                                                Grid.ColumnSpan="2"
+                                                Orientation="Horizontal"
+                                                Spacing="6"
+                                                Margin="0,6,0,0"
+                                                IsVisible="{Binding ShowAccount}">
+                                        <Ellipse Width="7"
+                                                 Height="7"
+                                                 Fill="{Binding AccountBrush}"
+                                                 VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding ListLocation}"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <TextBlock Grid.Row="1"
+                           Text="{Binding EmptyListText}"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"
+                           Margin="0,40,0,0"
+                           IsVisible="{Binding HasNoMessages}"/>
+                <Border Grid.Row="2" IsVisible="{Binding ShowingSearch}" BorderThickness="0,1,0,0"
+                        BorderBrush="{StaticResource DividerBrush}" Padding="12,6">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Top" Classes="subtle" Content="{Binding SyncHistoryLabel}"
+                                IsVisible="{Binding HasOlderMail}" IsEnabled="{Binding !IsSyncing}"
+                                ToolTip.Tip="Download all remaining mail and attachments across accounts. This may take a while."
+                                Click="SyncHistory_Click"/>
+                        <Button Classes="subtle" DockPanel.Dock="Right" IsEnabled="{Binding HasNextPage}"
+                                Click="NextPage_Click" ToolTip.Tip="Older results" AutomationProperties.Name="Older results">
+                            <icons:MaterialIcon Kind="ChevronRight" Width="16" Height="16"/>
+                        </Button>
+                        <Button Classes="subtle" DockPanel.Dock="Right" IsEnabled="{Binding HasPreviousPage}"
+                                Click="PreviousPage_Click" ToolTip.Tip="Newer results" AutomationProperties.Name="Newer results">
+                            <icons:MaterialIcon Kind="ChevronLeft" Width="16" Height="16"/>
+                        </Button>
+                        <TextBlock Text="{Binding SearchStatus}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <!-- Reading pane -->
+            <Grid Grid.Column="4" Background="{StaticResource SurfaceBrush}">
+
+                <!-- Empty state -->
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="10"
+                            IsVisible="{Binding ShowNoMessageSelected}">
+                    <icons:MaterialIcon Kind="EmailOpenOutline"
+                                       Width="40"
+                                       Height="40"
+                                       Foreground="{StaticResource DividerBrush}"/>
+                    <TextBlock Text="No message selected"
+                               Foreground="{StaticResource TextMutedBrush}"/>
+                </StackPanel>
+
+                <!-- Reading view -->
+                <Grid RowDefinitions="Auto,Auto,*" IsVisible="{Binding ShowReader}">
+                    <!-- Drafts are continued, not replied to -->
+                    <StackPanel Orientation="Horizontal"
+                                Margin="22,10,22,0"
+                                IsVisible="{Binding SelectedMessage.IsDraft, FallbackValue=False}">
+                        <Button Classes="subtle" Command="{Binding EditDraftCommand}" ToolTip.Tip="Continue writing this draft">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="PencilOutline" Width="17" Height="17"/>
+                                <TextBlock Text="Edit draft" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="subtle" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete draft">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="DeleteOutline" Width="17" Height="17"/>
+                                <TextBlock Text="Delete" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="2"
+                                Margin="22,10,22,0"
+                                IsVisible="{Binding SelectedMessage.IsNotDraft, FallbackValue=True}">
+                        <Button Classes="subtle" Command="{Binding ReplyCommand}" ToolTip.Tip="Reply">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="Reply" Width="17" Height="17"/>
+                                <TextBlock Text="Reply" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="subtle" Command="{Binding ReplyAllCommand}" ToolTip.Tip="Reply to all recipients">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="ReplyAll" Width="17" Height="17"/>
+                                <TextBlock Text="Reply all" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="subtle" Command="{Binding ForwardCommand}" ToolTip.Tip="Forward">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="Share" Width="17" Height="17"/>
+                                <TextBlock Text="Forward" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Border Width="1" Height="20" Margin="8,0" Background="{StaticResource DividerBrush}" VerticalAlignment="Center"
+                                IsVisible="{Binding CanMoveSelected}"/>
+                        <Button Classes="subtle" Command="{Binding ArchiveCommand}" IsVisible="{Binding CanArchiveSelected}" ToolTip.Tip="Archive">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="ArchiveArrowDownOutline" Width="17" Height="17"/>
+                                <TextBlock Text="Archive" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="subtle" Command="{Binding DeleteCommand}" IsVisible="{Binding CanMoveSelected}" ToolTip.Tip="{Binding DeleteToolTip}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="DeleteOutline" Width="17" Height="17"/>
+                                <TextBlock Text="Delete" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="subtle" IsVisible="{Binding CanMoveSelected}" ToolTip.Tip="Move to another folder">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <icons:MaterialIcon Kind="FolderMoveOutline" Width="17" Height="17"/>
+                                <TextBlock Text="Move" VerticalAlignment="Center"/>
+                                <icons:MaterialIcon Kind="ChevronDown" Width="14" Height="14"/>
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout ItemsSource="{Binding MoveTargets}" Placement="BottomEdgeAlignedLeft">
+                                    <MenuFlyout.ItemContainerTheme>
+                                        <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="vm:MoveTargetViewModel">
+                                            <Setter Property="Header" Value="{Binding Name}"/>
+                                            <Setter Property="Command" Value="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).MoveToCommand}"/>
+                                            <Setter Property="CommandParameter" Value="{Binding}"/>
+                                        </ControlTheme>
+                                    </MenuFlyout.ItemContainerTheme>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Deleting from Trash can't be undone -->
+                    <Border Grid.Row="1"
+                            Classes="chip"
+                            Margin="22,8,22,0"
+                            Padding="14,8"
+                            IsVisible="{Binding IsConfirmingPermanentDelete}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                                <Button Classes="subtle" Content="Cancel" Command="{Binding CancelPermanentDeleteCommand}"/>
+                                <Button Classes="accent" Content="Delete for good" Command="{Binding ConfirmPermanentDeleteCommand}"/>
+                            </StackPanel>
+                            <TextBlock Text="Delete this message for good? It is removed from the server and can't be restored."
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,12,0"/>
+                        </DockPanel>
+                    </Border>
+
+                    <ScrollViewer Grid.Row="2"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="18"
+                                    Margin="32,14,32,32"
+                                    MaxWidth="820"
+                                    HorizontalAlignment="Left">
+                            <TextBlock Text="{Binding SelectedMessage.Subject}"
+                                       FontSize="22"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       TextWrapping="Wrap"/>
+
+                            <!-- Sender -->
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Border Width="38"
+                                        Height="38"
+                                        CornerRadius="19"
+                                        Background="{Binding SelectedMessage.AvatarBrush}"
+                                        VerticalAlignment="Top">
+                                    <TextBlock Text="{Binding SelectedMessage.SenderInitials}"
+                                               Foreground="White"
+                                               FontWeight="SemiBold"
+                                               FontSize="14"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="2" Margin="12,0,12,0" VerticalAlignment="Center">
+                                    <SelectableTextBlock TextWrapping="Wrap">
+                                        <Run Text="{Binding SelectedMessage.Sender}"
+                                             FontWeight="SemiBold"
+                                             Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <Run Text="{Binding SelectedMessage.SenderAddressText}"
+                                             FontSize="12.5"
+                                             Foreground="{StaticResource TextMutedBrush}"/>
+                                    </SelectableTextBlock>
+                                    <SelectableTextBlock Text="{Binding SelectedMessage.ToText, StringFormat='To: {0}'}"
+                                                         FontSize="12.5"
+                                                         Foreground="{StaticResource TextMutedBrush}"
+                                                         TextWrapping="Wrap"
+                                                         IsVisible="{Binding SelectedMessage.HasToText}"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="2"
+                                           Text="{Binding SelectedMessage.FullDateText}"
+                                           FontSize="12"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           VerticalAlignment="Top"
+                                           Margin="0,2,0,0"/>
+                            </Grid>
+
+                            <Border Height="1" Background="{StaticResource RowDividerBrush}"/>
+
+                            <!-- Attachments: click to open, arrow to save -->
+                            <StackPanel Spacing="8"
+                                        IsVisible="{Binding SelectedMessage.HasAttachments, FallbackValue=False}">
+                                <ItemsControl ItemsSource="{Binding SelectedAttachments}"
+                                              IsVisible="{Binding HasSelectedAttachments}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel ItemSpacing="8" LineSpacing="8"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:AttachmentItemViewModel">
+                                            <Border Classes="chip">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Button Classes="subtle"
+                                                            Click="AttachmentOpen_Click"
+                                                            ToolTip.Tip="{Binding ToolTip}"
+                                                            Padding="10,7">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <icons:MaterialIcon Kind="{Binding IconKind}"
+                                                                               Width="18"
+                                                                               Height="18"
+                                                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                            <TextBlock Text="{Binding FileName}"
+                                                                       MaxWidth="220"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                       VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding SizeText}"
+                                                                       FontSize="12"
+                                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                                       VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Button Classes="subtle"
+                                                            Click="AttachmentSave_Click"
+                                                            ToolTip.Tip="Save as..."
+                                                            Padding="7">
+                                                        <icons:MaterialIcon Kind="Download" Width="17" Height="17"/>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <StackPanel Orientation="Horizontal"
+                                            Spacing="6"
+                                            IsVisible="{Binding HasAttachmentStatus}">
+                                    <icons:MaterialIcon Kind="Paperclip"
+                                                       Width="15"
+                                                       Height="15"
+                                                       Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding AttachmentStatus}"
+                                               FontSize="12.5"
+                                               Foreground="{StaticResource TextMutedBrush}"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Remote images stay blocked until asked for, one message at a time -->
+                            <Border Classes="chip"
+                                    Padding="12,8"
+                                    IsVisible="{Binding ShowRemoteImagesNotice}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            Classes="subtle"
+                                            Content="Show images"
+                                            VerticalAlignment="Center"
+                                            Command="{Binding ShowRemoteImagesCommand}"
+                                            ToolTip.Tip="Loads this message's images from the sender's servers"/>
+                                    <icons:MaterialIcon DockPanel.Dock="Left"
+                                                       Kind="ImageOffOutline"
+                                                       Width="18"
+                                                       Height="18"
+                                                       Margin="0,0,10,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{StaticResource TextMutedBrush}"/>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1" Margin="0,0,12,0">
+                                        <TextBlock Text="Remote images blocked"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="13"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Loading these images can tell the sender you opened this message"
+                                                   FontSize="12.5"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Mailing list: leave it from here (List-Unsubscribe) -->
+                            <Border Classes="chip"
+                                    Padding="12,8"
+                                    IsVisible="{Binding ShowMailingListNotice}">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right"
+                                                Orientation="Horizontal"
+                                                Spacing="6"
+                                                VerticalAlignment="Center">
+                                        <Button Classes="subtle"
+                                                Content="{Binding UnsubscribeButtonText}"
+                                                ToolTip.Tip="{Binding UnsubscribeButtonToolTip}"
+                                                Command="{Binding UnsubscribeCommand}"
+                                                IsVisible="{Binding ShowUnsubscribeButton}"/>
+                                        <Button Classes="subtle"
+                                                Content="Cancel"
+                                                Command="{Binding CancelUnsubscribeCommand}"
+                                                IsVisible="{Binding IsConfirmingUnsubscribe}"/>
+                                        <Button Classes="accent"
+                                                Content="Unsubscribe"
+                                                Command="{Binding ConfirmUnsubscribeCommand}"
+                                                IsVisible="{Binding IsConfirmingUnsubscribe}"/>
+                                        <Button Classes="subtle"
+                                                Content="Open unsubscribe page"
+                                                Command="{Binding OpenUnsubscribePageCommand}"
+                                                IsVisible="{Binding CanOpenUnsubscribePage}"/>
+                                    </StackPanel>
+                                    <icons:MaterialIcon DockPanel.Dock="Left"
+                                                       Kind="BellOffOutline"
+                                                       Width="18"
+                                                       Height="18"
+                                                       Margin="0,0,10,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{StaticResource TextMutedBrush}"/>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1" Margin="0,0,12,0">
+                                        <TextBlock Text="Mailing list"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="13"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{Binding MailingListText}"
+                                                   FontSize="12.5"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <views:MailHtmlView Html="{Binding SelectedMessage.BodyHtml}"
+                                                 AllowRemoteImages="{Binding ShowRemoteImages}"
+                                                 ImageService="{Binding RemoteImages}"
+                                                 IsVisible="{Binding SelectedMessage.HasHtmlBody}"
+                                                 Background="Transparent"/>
+
+                            <SelectableTextBlock Text="{Binding SelectedMessage.BodyText}"
+                                                 IsVisible="{Binding SelectedMessage.HasPlainTextBody}"
+                                                 FontSize="{DynamicResource ReadingFontSize}"
+                                                 LineHeight="22"
+                                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                                 TextWrapping="Wrap"/>
+
+                            <SelectableTextBlock Text="{Binding SelectedMessage.PreviewText}"
+                                                 IsVisible="{Binding SelectedMessage.HasPreviewOnly}"
+                                                 FontSize="{DynamicResource ReadingFontSize}"
+                                                 Foreground="{StaticResource TextSecondaryBrush}"
+                                                 TextWrapping="Wrap"/>
+
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+
+            <!-- Splitters last so they sit above the panes they overlap -->
+            <GridSplitter Grid.Column="1"
+                          Background="Transparent"
+                          Margin="-3,0"
+                          ResizeDirection="Columns"/>
+            <GridSplitter Grid.Column="3"
+                          Background="Transparent"
+                          Margin="-3,0"
+                          ResizeDirection="Columns"/>
+        </Grid>
+
+        <!-- First start: no account yet -->
+        <Border
+                Background="{StaticResource SurfaceBrush}"
+                IsVisible="{Binding ShowWelcome}">
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="420"
+                        Spacing="12">
+                <icons:MaterialIcon Kind="EmailFastOutline"
+                                   Width="56"
+                                   Height="56"
+                                   Foreground="{StaticResource AccentBrush}"
+                                   HorizontalAlignment="Center"/>
+                <TextBlock Text="Welcome to Badlook"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           HorizontalAlignment="Center"/>
+                <TextBlock Text="Add your email account to get started. Your mail is kept on this computer, so it stays readable offline."
+                           TextWrapping="Wrap"
+                           TextAlignment="Center"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                <Button Classes="accent"
+                        Click="AddFirstAccount_Click"
+                        HorizontalAlignment="Center"
+                        Padding="20,9"
+                        Margin="0,8,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <icons:MaterialIcon Kind="Plus" Width="17" Height="17"/>
+                        <TextBlock Text="Add account" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!-- Floating drafts. Empty space lets clicks through to the panes underneath. -->
+        <Panel x:Name="ComposerArea"
+               IsVisible="{Binding ShowContent}"
+               SizeChanged="ComposerArea_SizeChanged">
+            <ItemsControl ItemsSource="{Binding Composers}"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Bottom"
+                          Margin="16,0,16,0">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="12"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ComposerViewModel">
+                        <Border Classes="floating"
+                                Width="{Binding StripWidth}"
+                                Height="{Binding StripHeight}"
+                                IsVisible="{Binding IsInStrip}"
+                                VerticalAlignment="Bottom"
+                                CornerRadius="8,8,0,0">
+                            <views:ComposerView/>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Expanded draft, centred over a dimmed window -->
+            <Border Background="{StaticResource BackdropBrush}"
+                    IsVisible="{Binding HasExpandedComposer}">
+                <Border Classes="floating"
+                        CornerRadius="8"
+                        Margin="48,28"
+                        MaxWidth="1000">
+                    <ContentControl Content="{Binding ExpandedComposer}">
+                        <ContentControl.ContentTemplate>
+                            <DataTemplate x:DataType="vm:ComposerViewModel">
+                                <views:ComposerView IsExpandedHost="True"/>
+                            </DataTemplate>
+                        </ContentControl.ContentTemplate>
+                    </ContentControl>
+                </Border>
+            </Border>
+        </Panel>
+
+        <!-- Loading -->
+        <Border
+                Background="{StaticResource SurfaceBrush}"
+                IsVisible="{Binding ShowLoading}">
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="10">
+                <ProgressBar Width="200"
+                             Height="3"
+                             IsIndeterminate="True"/>
+                <TextBlock Text="Loading mailbox..."
+                           Foreground="{StaticResource TextMutedBrush}"
+                           HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Load error -->
+        <Border
+                Background="{StaticResource SurfaceBrush}"
+                Padding="32"
+                IsVisible="{Binding HasError}">
+            <StackPanel MaxWidth="520"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="10">
+                <TextBlock Text="Could not load the mailbox"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <TextBlock Text="{Binding ErrorMessage}"
+                           Foreground="{StaticResource ErrorBrush}"
+                           TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+        </Panel>
+    </Grid>
+</Window>

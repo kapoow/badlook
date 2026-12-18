@@ -1,0 +1,295 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Badlook.UI.ViewModels"
+             xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             xmlns:editor="using:Badlook.UI.Views.Editor"
+             x:Class="Badlook.UI.Views.ComposerView"
+             x:DataType="vm:ComposerViewModel"
+             Background="{StaticResource SurfaceBrush}">
+
+    <UserControl.KeyBindings>
+        <KeyBinding Gesture="Ctrl+Enter" Command="{Binding SendCommand}"/>
+        <KeyBinding Gesture="Escape" Command="{Binding CollapseCommand}"/>
+    </UserControl.KeyBindings>
+
+    <UserControl.Styles>
+        <Style Selector="Border.field">
+            <Setter Property="BorderBrush" Value="{StaticResource RowDividerBrush}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Width" Value="64"/>
+        </Style>
+        <!-- Formatting buttons don't take focus, so the editor keeps its selection -->
+        <Style Selector="Button.format">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Padding" Value="6"/>
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel>
+        <!-- Header: click to minimize/open, like a window title bar -->
+        <Border DockPanel.Dock="Top"
+                Classes="panelHeader"
+                Classes.active="{Binding IsActive}"
+                Height="40"
+                Padding="14,0,6,0"
+                Cursor="Hand"
+                Tapped="Header_Tapped">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
+                    <Button Classes="onAccent"
+                            Command="{Binding ToggleMinimizedCommand}"
+                            ToolTip.Tip="Minimize"
+                            IsVisible="{Binding !IsMinimized}">
+                        <icons:MaterialIcon Kind="WindowMinimize" Width="16" Height="16"/>
+                    </Button>
+                    <Button Classes="onAccent"
+                            Command="{Binding ToggleMinimizedCommand}"
+                            ToolTip.Tip="Open"
+                            IsVisible="{Binding IsMinimized}">
+                        <icons:MaterialIcon Kind="ChevronUp" Width="16" Height="16"/>
+                    </Button>
+                    <Button Classes="onAccent"
+                            Command="{Binding ToggleExpandedCommand}"
+                            ToolTip.Tip="Expand"
+                            IsVisible="{Binding !IsExpanded}">
+                        <icons:MaterialIcon Kind="ArrowExpand" Width="16" Height="16"/>
+                    </Button>
+                    <Button Classes="onAccent"
+                            Command="{Binding ToggleExpandedCommand}"
+                            ToolTip.Tip="Shrink (Esc)"
+                            IsVisible="{Binding IsExpanded}">
+                        <icons:MaterialIcon Kind="ArrowCollapse" Width="16" Height="16"/>
+                    </Button>
+                    <Button Classes="onAccent"
+                            Command="{Binding CloseCommand}"
+                            ToolTip.Tip="Close (keeps the draft)">
+                        <icons:MaterialIcon Kind="Close" Width="16" Height="16"/>
+                    </Button>
+                </StackPanel>
+                <TextBlock Text="{Binding HeaderTitle}"
+                           Foreground="{StaticResource OnAccentBrush}"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Form -->
+        <Grid RowDefinitions="Auto,*,Auto,Auto"
+              Margin="20,4,20,14"
+              IsVisible="{Binding !IsMinimized}">
+            <StackPanel>
+                <Border Classes="field">
+                    <DockPanel>
+                        <TextBlock Classes="label" Text="From"/>
+                        <ComboBox ItemsSource="{Binding Accounts}"
+                                  SelectedItem="{Binding FromAccount, Mode=TwoWay}"
+                                  PlaceholderText="Choose an account"
+                                  BorderThickness="0"
+                                  Background="Transparent"
+                                  Padding="0,8"
+                                  HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AccountOption">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Ellipse Width="8" Height="8" Fill="{Binding AccountBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding Display}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </DockPanel>
+                </Border>
+                <Border Classes="field">
+                    <DockPanel>
+                        <TextBlock Classes="label" Text="To"/>
+                        <Button DockPanel.Dock="Right"
+                                Classes="subtle"
+                                Content="Cc/Bcc"
+                                FontSize="12"
+                                Padding="8,4"
+                                Command="{Binding ToggleCcBccCommand}"
+                                IsVisible="{Binding !ShowCcBcc}"/>
+                        <TextBox x:Name="ToBox" Classes="bare" Text="{Binding To}"/>
+                    </DockPanel>
+                </Border>
+                <Border Classes="field" IsVisible="{Binding ShowCcBcc}">
+                    <DockPanel>
+                        <TextBlock Classes="label" Text="Cc"/>
+                        <TextBox Classes="bare" Text="{Binding Cc}"/>
+                    </DockPanel>
+                </Border>
+                <Border Classes="field" IsVisible="{Binding ShowCcBcc}">
+                    <DockPanel>
+                        <TextBlock Classes="label" Text="Bcc"/>
+                        <TextBox Classes="bare" Text="{Binding Bcc}"/>
+                    </DockPanel>
+                </Border>
+                <Border Classes="field">
+                    <DockPanel>
+                        <TextBlock Classes="label" Text="Subject"/>
+                        <TextBox Classes="bare" Text="{Binding Subject}"/>
+                    </DockPanel>
+                </Border>
+
+                <!-- Formatting -->
+                <StackPanel x:Name="FormatBar" Orientation="Horizontal" Spacing="2" Margin="-6,6,0,0">
+                    <Button x:Name="BoldButton" Classes="subtle format" Tag="bold" Click="Format_Click" ToolTip.Tip="Bold (Ctrl+B)">
+                        <icons:MaterialIcon Kind="FormatBold" Width="18" Height="18"/>
+                    </Button>
+                    <Button x:Name="ItalicButton" Classes="subtle format" Tag="italic" Click="Format_Click" ToolTip.Tip="Italic (Ctrl+I)">
+                        <icons:MaterialIcon Kind="FormatItalic" Width="18" Height="18"/>
+                    </Button>
+                    <Button x:Name="UnderlineButton" Classes="subtle format" Tag="underline" Click="Format_Click" ToolTip.Tip="Underline (Ctrl+U)">
+                        <icons:MaterialIcon Kind="FormatUnderline" Width="18" Height="18"/>
+                    </Button>
+                    <Border Width="1" Margin="4,6" Background="{StaticResource DividerBrush}"/>
+                    <Button x:Name="BulletsButton" Classes="subtle format" Tag="unorderedList" Click="Format_Click" ToolTip.Tip="Bulleted list">
+                        <icons:MaterialIcon Kind="FormatListBulleted" Width="18" Height="18"/>
+                    </Button>
+                    <Button x:Name="NumbersButton" Classes="subtle format" Tag="orderedList" Click="Format_Click" ToolTip.Tip="Numbered list">
+                        <icons:MaterialIcon Kind="FormatListNumbered" Width="18" Height="18"/>
+                    </Button>
+                    <Button Classes="subtle format" Tag="quote" Click="Format_Click" ToolTip.Tip="Quote">
+                        <icons:MaterialIcon Kind="FormatQuoteClose" Width="18" Height="18"/>
+                    </Button>
+                    <Button Classes="subtle format" Tag="unquote" Click="Format_Click" ToolTip.Tip="Remove quote">
+                        <icons:MaterialIcon Kind="FormatIndentDecrease" Width="18" Height="18"/>
+                    </Button>
+                    <Border Width="1" Margin="4,6" Background="{StaticResource DividerBrush}"/>
+                    <!-- The flyout is a separate window, so it can open over the editor -->
+                    <Button x:Name="LinkButton" Classes="subtle format" ToolTip.Tip="Link">
+                        <icons:MaterialIcon Kind="LinkVariant" Width="18" Height="18"/>
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedLeft" Opening="LinkFlyout_Opening">
+                                <StackPanel Width="300" Spacing="10">
+                                    <TextBox x:Name="LinkBox" PlaceholderText="https://example.com" KeyDown="LinkBox_KeyDown"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                        <Button x:Name="RemoveLinkButton" Classes="subtle" Content="Remove link" Click="RemoveLink_Click"/>
+                                        <Button Classes="accent" Content="Add link" Click="AddLink_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button Classes="subtle format" Tag="clearFormatting" Click="Format_Click" ToolTip.Tip="Clear formatting">
+                        <icons:MaterialIcon Kind="FormatClear" Width="18" Height="18"/>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+
+            <editor:HtmlEditor x:Name="BodyEditor"
+                               Grid.Row="1"
+                               Html="{Binding BodyHtml}"/>
+
+            <!-- Attachments -->
+            <StackPanel Grid.Row="2" Spacing="6" Margin="0,8,0,0" IsVisible="{Binding HasAttachments}">
+                <ScrollViewer MaxHeight="84" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Attachments}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel ItemSpacing="6" LineSpacing="6"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ComposerAttachmentViewModel">
+                                <Border Classes="chip" Padding="8,0,2,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <icons:MaterialIcon Kind="{Binding IconKind}"
+                                                           Width="16"
+                                                           Height="16"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <TextBlock Text="{Binding FileName}"
+                                                   MaxWidth="170"
+                                                   FontSize="12.5"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding SizeText}"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   VerticalAlignment="Center"/>
+                                        <Button Classes="subtle"
+                                                Command="{Binding RemoveCommand}"
+                                                ToolTip.Tip="Remove attachment"
+                                                Padding="5">
+                                            <icons:MaterialIcon Kind="Close" Width="13" Height="13"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <TextBlock Text="{Binding AttachmentWarning}"
+                           IsVisible="{Binding HasAttachmentWarning}"
+                           FontSize="12"
+                           Foreground="{StaticResource ErrorBrush}"
+                           TextWrapping="Wrap"/>
+            </StackPanel>
+
+            <!-- Send / attach / discard -->
+            <DockPanel Grid.Row="3" Margin="0,10,0,0" IsVisible="{Binding !IsConfirming}">
+                <Button DockPanel.Dock="Left"
+                        Classes="accent"
+                        Command="{Binding SendCommand}"
+                        IsEnabled="{Binding !IsSending}"
+                        ToolTip.Tip="Send (Ctrl+Enter)"
+                        Padding="18,8">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <icons:MaterialIcon Kind="Send" Width="16" Height="16"/>
+                        <TextBlock Text="{Binding SendButtonText}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button DockPanel.Dock="Left"
+                        Classes="subtle"
+                        Click="AttachButton_Click"
+                        IsEnabled="{Binding !IsSending}"
+                        ToolTip.Tip="Attach files"
+                        Margin="6,0,0,0"
+                        Padding="8">
+                    <icons:MaterialIcon Kind="Paperclip" Width="18" Height="18"/>
+                </Button>
+                <Button DockPanel.Dock="Right"
+                        Classes="subtle"
+                        Command="{Binding DiscardCommand}"
+                        IsEnabled="{Binding !IsSending}"
+                        ToolTip.Tip="Delete draft">
+                    <icons:MaterialIcon Kind="DeleteOutline" Width="18" Height="18"/>
+                </Button>
+                <Panel Margin="14,0,8,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Error}"
+                               IsVisible="{Binding HasError}"
+                               Foreground="{StaticResource ErrorBrush}"
+                               TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SaveStatus}"
+                               IsVisible="{Binding !HasError}"
+                               FontSize="12"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextTrimming="CharacterEllipsis"/>
+                </Panel>
+            </DockPanel>
+
+            <!-- Asked before deleting a draft, or closing one that has no sender to save it under -->
+            <DockPanel Grid.Row="3" Margin="0,10,0,0" IsVisible="{Binding IsConfirming}">
+                <Button DockPanel.Dock="Right"
+                        Classes="accent"
+                        Content="{Binding ConfirmButtonText}"
+                        Command="{Binding ConfirmCommand}"
+                        Padding="16,8"/>
+                <Button DockPanel.Dock="Right"
+                        Classes="subtle"
+                        Content="Keep editing"
+                        Command="{Binding CancelConfirmCommand}"
+                        Margin="0,0,6,0"/>
+                <TextBlock Text="{Binding ConfirmText}"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"/>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</UserControl>

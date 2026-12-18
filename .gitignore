@@ -1,0 +1,174 @@
+# =========================
+# Badlook .gitignore
+# =========================
+
+# -------------------------
+# Build output
+# -------------------------
+bin/
+obj/
+out/
+publish/
+
+# -------------------------
+# Rider / IntelliJ
+# -------------------------
+.idea/
+*.sln.iml
+
+# -------------------------
+# VS Code
+# -------------------------
+.vscode/
+.history/
+
+# -------------------------
+# Visual Studio
+# -------------------------
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# -------------------------
+# OS junk
+# -------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# -------------------------
+# Logs
+# -------------------------
+*.log
+logs/
+
+# -------------------------
+# SQLite / local databases
+# -------------------------
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db-journal
+*.eml
+*.mbox
+
+# -------------------------
+# Local app state
+# -------------------------
+data/
+cache/
+storage/
+temp/
+tmp/
+
+# -------------------------
+# Secrets / credentials
+# -------------------------
+.env
+.env.*
+!.env.example
+
+secrets.json
+credentials.json
+auth.json
+tokens.json
+
+# Mail/account config
+accounts.json
+mailsettings.json
+settings.json
+
+# -------------------------
+# Certificates / keys
+# -------------------------
+*.pem
+*.key
+*.pfx
+*.crt
+*.cer
+
+# -------------------------
+# User-specific settings
+# -------------------------
+appsettings.Development.json
+appsettings.Local.json
+appsettings.private.json
+
+# -------------------------
+# Avalonia generated
+# -------------------------
+AvaloniaResourceCompiler.cache
+
+# -------------------------
+# NuGet
+# -------------------------
+*.nupkg
+packages/
+.nuget/
+
+# -------------------------
+# Node (if you later add frontend tooling)
+# -------------------------
+node_modules/
+
+# -------------------------
+# Screenshot tool output
+# -------------------------
+screenshots/
+
+# -------------------------
+# Coverage / testing
+# -------------------------
+coverage/
+TestResults/
+
+# -------------------------
+# Docker
+# -------------------------
+docker-data/
+
+# -------------------------
+# Python (tool scripts)
+# -------------------------
+__pycache__/
+
+# -------------------------
+# Backups
+# -------------------------
+*.bak
+*.tmp
+*.swp
+*~
+
+# -------------------------
+# Archives
+# -------------------------
+*.zip
+*.tar
+*.gz
+*.7z
+
+# -------------------------
+# Local AI/tooling stuff
+# -------------------------
+.claude/
+.cursor/
+.codex/
+.agents/
+.aws/
+.ssh/
+.envrc
+*.p12
+.ai/
+
+# -------------------------
+# Optional:
+# Keep sample configs tracked
+# -------------------------
+!*.example.json

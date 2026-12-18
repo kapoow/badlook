@@ -1,0 +1,40 @@
+# Throwaway IMAP/SMTP server for testing Badlook against real Postfix + Dovecot.
+# Don't start this directly: ./reset.sh writes the config, certificate and accounts first.
+# Listens on localhost only, and never delivers mail outside badlook.test (see reset.sh).
+name: badlook-testmail
+
+services:
+  mailserver:
+    image: mailserver/docker-mailserver:16.0.0
+    container_name: badlook-testmail
+    hostname: mail.badlook.test
+    ports:
+      - "127.0.0.1:3143:143" # IMAP + STARTTLS
+      - "127.0.0.1:3993:993" # IMAPS
+      - "127.0.0.1:3465:465" # SMTPS (submission over TLS)
+      - "127.0.0.1:3587:587" # Submission + STARTTLS
+    volumes:
+      - ./docker-data/config/:/tmp/docker-mailserver/
+      - ./docker-data/mail/:/var/mail/
+      - ./docker-data/state/:/var/mail-state/
+      - ./docker-data/ssl/:/etc/badlook-ssl/:ro
+    environment:
+      - SSL_TYPE=manual
+      - SSL_CERT_PATH=/etc/badlook-ssl/cert.pem
+      - SSL_KEY_PATH=/etc/badlook-ssl/key.pem
+      - LOG_LEVEL=warn
+      - ONE_DIR=1
+      - POSTFIX_INET_PROTOCOLS=ipv4
+      - DOVECOT_INET_PROTOCOLS=ipv4
+      # Nothing that inspects, delays or rejects test mail
+      - ENABLE_RSPAMD=0
+      - ENABLE_AMAVIS=0
+      - ENABLE_CLAMAV=0
+      - ENABLE_SPAMASSASSIN=0
+      - ENABLE_POSTGREY=0
+      - ENABLE_FAIL2BAN=0
+      - ENABLE_OPENDKIM=0
+      - ENABLE_OPENDMARC=0
+      - ENABLE_POLICYD_SPF=0
+      - SPOOF_PROTECTION=0
+    stop_grace_period: 5s

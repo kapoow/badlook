@@ -1,0 +1,322 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Input;
+using Badlook.Core.Mail;
+using Badlook.Sync;
+
+namespace Badlook.UI.ViewModels;
+
+// Saving drafts: locally a moment after typing stops, then to the account's Drafts folder
+public partial class MainWindowViewModel
+{
+    private static readonly TimeSpan AutosaveDelay = TimeSpan.FromSeconds(1.5);
+
+    // A draft with large attachments is uploaded whole on every save, so only after a longer pause
+    private static readonly TimeSpan LargeDraftUploadDelay = TimeSpan.FromSeconds(30);
+    private const long LargeDraftBytes = 1024 * 1024;
+
+    private MailDraftService? _draftService;
+
+    // Every change to stored drafts goes through here, so a late autosave can't
+    // bring back a draft that was just sent or deleted
+    private readonly SemaphoreSlim _draftStoreLock = new(1, 1);
+
+    public ICommand EditDraftCommand { get; }
+
+    /// <summary>
+    /// Called by a composer on every edit; saves once typing pauses.
+    /// </summary>
+    public void ScheduleDraftSave(ComposerViewModel composer)
+    {
+        if (_draftService == null)
+            return;
+
+        _ = SaveAfterPauseAsync(composer, composer.ChangeVersion);
+    }
+
+    private async Task SaveAfterPauseAsync(ComposerViewModel composer, int version)
+    {
+        await Task.Delay(AutosaveDelay);
+
+        // A newer edit has scheduled its own save; a sent or closed draft is handled elsewhere
+        if (composer.ChangeVersion != version || composer.IsSending || !Composers.Contains(composer))
+            return;
+
+        if (!await SaveLocallyAsync(composer))
+            return;
+
+        if (composer.AttachmentBytes > LargeDraftBytes)
+        {
+            composer.SaveStatus = "Saved on this computer";
+            await Task.Delay(LargeDraftUploadDelay);
+            if (composer.ChangeVersion != version || composer.IsSending || !Composers.Contains(composer))
+                return;
+        }
+
+        await UploadAsync(composer);
+    }
+
+    private async Task UploadAsync(ComposerViewModel composer)
+    {
+        var service = _draftService;
+        if (service == null)
+            return;
+
+        // Without a sender there is no Drafts folder to save to yet
+        if (composer.FromAccount is not { } account)
+        {
+            composer.SaveStatus = "Saved on this computer";
+            return;
+        }
+
+        var uploaded = await Task.Run(() => service.TryPushAsync(composer.DraftId));
+        composer.SaveStatus = uploaded
+            ? $"Saved to Drafts {DateTime.Now:HH:mm}"
+            : "Saved on this computer";
+
+        await RefreshDraftsFolderAsync(account.Id);
+    }
+
+    private async Task<bool> SaveLocallyAsync(ComposerViewModel composer)
+    {
+        var service = _draftService;
+        if (service == null)
+            return false;
+
+        await _draftStoreLock.WaitAsync();
+        try
+        {
+            if (!composer.HasUnsavedChanges)
+                return true;
+
+            var version = composer.ChangeVersion;
+            var content = composer.GetContent();
+            await Task.Run(() => service.SaveAsync(content));
+            composer.MarkSaved(version);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed to save draft: {ex}");
+            composer.SaveStatus = "Could not save draft";
+            return false;
+        }
+        finally
+        {
+            _draftStoreLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Closes the composer and keeps the draft: in the Drafts folder, or locally until it can be uploaded.
+    /// </summary>
+    public async Task CloseDraftAsync(ComposerViewModel composer)
+    {
+        if (composer.IsSending)
+            return;
+
+        await composer.FlushEditorAsync();
+        RemoveComposer(composer);
+        if (!composer.HasContent || _draftService is not { } service)
+            return;
+
+        if (!await SaveLocallyAsync(composer))
+            return;
+
+        await RunDraftStoreAsync(() => service.CloseAsync(composer.DraftId));
+        StatusText = "Draft saved";
+        _ = PushDraftAsync(composer.DraftId, composer.FromAccount?.Id);
+    }
+
+    /// <summary>
+    /// Closes the composer and deletes the draft, here and on the server.
+    /// </summary>
+    public async Task DiscardDraftAsync(ComposerViewModel composer)
+    {
+        if (composer.IsSending)
+            return;
+
+        RemoveComposer(composer);
+        if (await DeleteStoredDraftAsync(composer))
+        {
+            StatusText = "Draft deleted";
+        }
+    }
+
+    /// <summary>
+    /// Deletes the stored draft behind a composer (discarded or sent). Returns false if there was none.
+    /// </summary>
+    private async Task<bool> DeleteStoredDraftAsync(ComposerViewModel composer)
+    {
+        if (_draftService is not { } service)
+            return false;
+
+        var deleted = false;
+        await RunDraftStoreAsync(async () =>
+        {
+            if (!composer.IsStored)
+                return;
+
+            await service.DiscardAsync(composer.DraftId);
+            deleted = true;
+        });
+
+        if (deleted)
+        {
+            _ = PushDraftAsync(composer.DraftId, composer.FromAccount?.Id);
+        }
+
+        return deleted;
+    }
+
+    /// <summary>
+    /// Opens the draft selected in a Drafts folder in a composer.
+    /// </summary>
+    private async Task EditSelectedDraftAsync()
+    {
+        var selected = SelectedMessage;
+        var service = _draftService;
+        if (selected is not { IsDraft: true } || service == null)
+            return;
+
+        if (selected.DraftId is { } openId && Composers.FirstOrDefault(composer => composer.DraftId == openId) is { } open)
+        {
+            SetDraftMinimized(open, false);
+            return;
+        }
+
+        Draft? draft = null;
+        IReadOnlyList<AttachmentData> attachments = [];
+        await RunDraftStoreAsync(async () =>
+        {
+            draft = selected.IsLocalDraft
+                ? await Task.Run(() => service.ReopenAsync(selected.DraftId!.Value))
+                : await Task.Run(() => service.OpenFromMessageAsync(selected.Id));
+
+            if (draft != null)
+            {
+                var id = draft.Id;
+                attachments = await Task.Run(() => service.ListAttachmentsAsync(id));
+            }
+        });
+
+        if (draft == null)
+        {
+            StatusText = "This draft can't be opened right now";
+            return;
+        }
+
+        await OpenStoredDraftAsync(draft, attachments, minimized: false);
+    }
+
+    /// <summary>
+    /// Reopens the drafts that were open when Badlook last closed, minimized so they don't cover the mail.
+    /// </summary>
+    private async Task RestoreOpenDraftsAsync()
+    {
+        if (_draftService is not { } service)
+            return;
+
+        try
+        {
+            var drafts = await Task.Run(() => service.ListOpenAsync());
+            foreach (var draft in drafts)
+            {
+                var attachments = await Task.Run(() => service.ListAttachmentsAsync(draft.Id));
+                await OpenStoredDraftAsync(draft, attachments, minimized: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed to restore drafts: {ex}");
+        }
+    }
+
+    private async Task OpenStoredDraftAsync(Draft draft, IReadOnlyList<AttachmentData> attachments, bool minimized)
+    {
+        await OpenComposerAsync(
+            "Draft",
+            new ComposeDraft(draft.To, draft.Cc, draft.Subject, draft.Body, draft.InReplyTo, draft.References, draft.BodyHtml),
+            draft.Bcc,
+            attachments,
+            draft.AccountId,
+            draft.SourceKey,
+            draft.Id,
+            isStored: true,
+            minimized);
+    }
+
+    /// <summary>
+    /// Saves what is still unsaved in open drafts, locally. Called when the app exits.
+    /// </summary>
+    private async Task SaveOpenDraftsAsync()
+    {
+        foreach (var composer in Composers.ToList())
+        {
+            // The editor reports typing with a delay; get the last of it before deciding what to save
+            await composer.FlushEditorAsync();
+            if (composer.HasUnsavedChanges)
+            {
+                await SaveLocallyAsync(composer);
+            }
+        }
+    }
+
+    private async Task PushDraftAsync(Guid draftId, Guid? accountId)
+    {
+        if (_draftService is not { } service)
+            return;
+
+        await Task.Run(() => service.TryPushAsync(draftId));
+        if (accountId is { } id)
+        {
+            await RefreshDraftsFolderAsync(id);
+        }
+    }
+
+    private async Task RunDraftStoreAsync(Func<Task> action)
+    {
+        await _draftStoreLock.WaitAsync();
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Draft update failed: {ex}");
+        }
+        finally
+        {
+            _draftStoreLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reloads the message list if it is showing the account's Drafts folder.
+    /// </summary>
+    private async Task RefreshDraftsFolderAsync(Guid accountId)
+    {
+        if (SelectedFolder is { Kind: SidebarItemKind.Folder, Role: MailFolderRole.Drafts } folder && folder.AccountId == accountId)
+        {
+            await LoadMessagesAsync(folder, SelectedMessage?.Id);
+        }
+    }
+
+    /// <summary>
+    /// Drafts that so far only exist on this computer, shown in the Drafts folder in place of
+    /// any older server copy.
+    /// </summary>
+    private static List<MessageListItemViewModel> MergeLocalDrafts(
+        IEnumerable<MessageListItemViewModel> serverItems,
+        IReadOnlyList<Draft> localDrafts,
+        Func<Draft, MessageListItemViewModel> toItem)
+    {
+        var localIds = localDrafts.Select(draft => draft.Id).ToHashSet();
+        return localDrafts.Select(toItem)
+            .Concat(serverItems.Where(item => item.DraftId is not { } id || !localIds.Contains(id)))
+            .ToList();
+    }
+}

@@ -1,0 +1,43 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Badlook.UI.Tests" />
+    <Folder Include="Models\" />
+    <AvaloniaResource Include="Assets\**" />
+    <!-- The compose editor's page, loaded from next to the app (Views/Editor/HtmlEditor.cs) -->
+    <None Include="Editor\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <PackageReference Include="Avalonia.HtmlRenderer" Version="12.0.0" />
+    <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
+      <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
+      <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.1" />
+    <PackageReference Include="DotNetEnv" Version="3.1.1" />
+    <PackageReference Include="Material.Icons.Avalonia" Version="3.0.2" />
+    <PackageReference Include="NativeWebView" Version="12.2.0.4" />
+    <PackageReference Include="NativeWebView.Platform.Linux" Version="12.2.0.4" />
+    <PackageReference Include="NativeWebView.Platform.Windows" Version="12.2.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Badlook.Core\Badlook.Core.csproj" />
+    <ProjectReference Include="..\Badlook.Credentials\Badlook.Credentials.csproj" />
+    <ProjectReference Include="..\Badlook.Mail\Badlook.Mail.csproj" />
+    <ProjectReference Include="..\Badlook.Storage\Badlook.Storage.csproj" />
+    <ProjectReference Include="..\Badlook.Sync\Badlook.Sync.csproj" />
+  </ItemGroup>
+</Project>

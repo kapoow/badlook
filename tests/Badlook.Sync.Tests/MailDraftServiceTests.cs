@@ -1,0 +1,290 @@
+using Badlook.Core.Accounts;
+using Badlook.Core.Mail;
+using Badlook.Storage.Database;
+
+namespace Badlook.Sync.Tests;
+
+public sealed class MailDraftServiceTests
+{
+    private readonly FakeMailServer _server = new();
+    private LocalMailDatabase _database = null!;
+    private MailAccount _account = null!;
+    private MailFolder _draftsFolder = null!;
+
+    [Fact]
+    public async Task SaveAndPush_UploadsTaggedCopyAndShowsItInTheLocalDraftsFolder()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+
+        await service.SaveAsync(Content(id, subject: "Plans", to: "friend@example.com, half-typ"));
+        Assert.True(await service.TryPushAsync(id));
+
+        var copy = Assert.Single(_server.Drafts.Messages.Values);
+        Assert.Equal(id, copy.DraftId);
+        Assert.Equal("Plans", copy.Message.Subject);
+        Assert.Equal("friend@example.com", Assert.Single(copy.Message.To).Address);
+        Assert.Equal("Me", copy.Message.From.DisplayName);
+
+        var local = Assert.Single(await ListLocalDraftsFolderAsync());
+        Assert.Equal(id, local.DraftId);
+        Assert.False((await _database.Drafts.GetAsync(id))!.NeedsUpload);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SavingAgain_ReplacesTheServerCopy(bool supportsUidPlus)
+    {
+        await InitializeAsync();
+        _server.SupportsUidPlus = supportsUidPlus;
+        var service = CreateService();
+        var id = Guid.NewGuid();
+
+        await service.SaveAsync(Content(id, subject: "First"));
+        await service.TryPushAsync(id);
+        await service.SaveAsync(Content(id, subject: "Second"));
+        await service.TryPushAsync(id);
+
+        Assert.Equal("Second", Assert.Single(_server.Drafts.Messages.Values).Message.Subject);
+
+        // Without UIDPLUS the new copy shows up with the next sync instead
+        var local = await ListLocalDraftsFolderAsync();
+        Assert.Equal(supportsUidPlus ? 1 : 0, local.Count);
+    }
+
+    [Fact]
+    public async Task Offline_StaysPendingUntilSyncPushesIt()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+
+        _server.Offline = true;
+        Assert.False(await service.TryPushAsync(id));
+        Assert.True((await _database.Drafts.GetAsync(id))!.NeedsUpload);
+
+        _server.Offline = false;
+        await using var connection = await _server.ConnectAsync(_account, new AccountCredentials("user", "password"));
+        var result = await service.PushPendingAsync(_account, connection);
+
+        Assert.Equal(new DraftPushResult(1, 0), result);
+        Assert.Single(_server.Drafts.Messages);
+    }
+
+    [Fact]
+    public async Task Close_KeepsDraftLocallyUntilUploadedThenOnlyOnTheServer()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+
+        await service.CloseAsync(id);
+        Assert.Single(await service.ListLocalOnlyAsync(_account.Id));
+        Assert.Empty(await service.ListOpenAsync());
+
+        await service.TryPushAsync(id);
+
+        Assert.Null(await _database.Drafts.GetAsync(id));
+        Assert.Empty(await service.ListLocalOnlyAsync(_account.Id));
+        Assert.Single(_server.Drafts.Messages);
+    }
+
+    [Fact]
+    public async Task Discard_RemovesTheServerCopyToo()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+        await service.TryPushAsync(id);
+
+        await service.DiscardAsync(id);
+        Assert.Empty(await service.ListOpenAsync());
+        await service.TryPushAsync(id);
+
+        Assert.Empty(_server.Drafts.Messages);
+        Assert.Empty(await ListLocalDraftsFolderAsync());
+        Assert.Null(await _database.Drafts.GetAsync(id));
+    }
+
+    [Fact]
+    public async Task Discard_OfADraftNeverUploaded_NeedsNoServer()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+
+        await service.DiscardAsync(id);
+
+        Assert.Null(await _database.Drafts.GetAsync(id));
+        Assert.Empty(_server.Drafts.Messages);
+    }
+
+    [Fact]
+    public async Task DraftFromAnotherMailProgram_IsReplacedOnceSaved()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var foreignUid = _server.Drafts.Add(null, Outgoing("Webmail draft"));
+        var message = await AddLocalCopyAsync(foreignUid, draftId: null);
+
+        var draft = await service.OpenFromMessageAsync(message.Id);
+        Assert.NotNull(draft);
+        Assert.False(draft.NeedsUpload);
+        Assert.Equal("Webmail draft", draft.Subject);
+
+        await service.SaveAsync(Content(draft.Id, subject: "Webmail draft, continued"));
+        await service.TryPushAsync(draft.Id);
+
+        var copy = Assert.Single(_server.Drafts.Messages.Values);
+        Assert.Equal(draft.Id, copy.DraftId);
+        Assert.Equal("Webmail draft, continued", copy.Message.Subject);
+    }
+
+    [Fact]
+    public async Task HtmlDraft_IsUploadedWithItsPlainTextVersion()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+
+        await service.SaveAsync(Content(id) with { Body = "Hi there", BodyHtml = "<div><b>Hi</b> there</div>" });
+        await service.TryPushAsync(id);
+
+        var copy = Assert.Single(_server.Drafts.Messages.Values);
+        Assert.Equal("<div><b>Hi</b> there</div>", copy.Message.BodyHtml);
+        Assert.Equal("Hi there", copy.Message.BodyText);
+    }
+
+    [Fact]
+    public async Task HtmlDraftFromAnotherMailProgram_OpensWithItsBodyHtml()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var uid = _server.Drafts.Add(null, Outgoing("Webmail draft"));
+        var message = await AddLocalCopyAsync(uid, draftId: null) with
+        {
+            BodyText = null,
+            BodyHtml = "<html><head><style>b{}</style></head><body><p>Hello <b>you</b></p></body></html>",
+        };
+        await _database.Messages.UpsertAsync(message);
+
+        var draft = await service.OpenFromMessageAsync(message.Id);
+
+        Assert.Equal("<p>Hello <b>you</b></p>", draft!.BodyHtml);
+        Assert.Equal("Hello you", draft.Body);
+    }
+
+    [Fact]
+    public async Task OwnDraftSavedOnAnotherComputer_KeepsItsIdSoItsCopyIsReplaced()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var draftId = Guid.NewGuid();
+        var uid = _server.Drafts.Add(draftId, Outgoing("From the office"));
+        var message = await AddLocalCopyAsync(uid, draftId);
+
+        var draft = await service.OpenFromMessageAsync(message.Id);
+
+        Assert.Equal(draftId, draft!.Id);
+        Assert.False(draft.NeedsUpload);
+
+        await service.SaveAsync(Content(draftId, subject: "From home"));
+        await service.TryPushAsync(draftId);
+        Assert.Equal("From home", Assert.Single(_server.Drafts.Messages.Values).Message.Subject);
+    }
+
+    [Fact]
+    public async Task WithoutKnownDraftsFolder_StaysLocal()
+    {
+        await InitializeAsync(withDraftsFolder: false);
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+
+        Assert.False(await service.TryPushAsync(id));
+        Assert.True((await _database.Drafts.GetAsync(id))!.NeedsUpload);
+        Assert.Empty(_server.Drafts.Messages);
+    }
+
+    private MailDraftService CreateService()
+    {
+        return new MailDraftService(
+            _database.Accounts,
+            _database.Folders,
+            _database.Messages,
+            _database.Drafts,
+            _server,
+            new FakeCredentialStore());
+    }
+
+    private DraftContent Content(Guid id, string subject = "Hello", string to = "friend@example.com")
+    {
+        return new DraftContent(id, _account.Id, to, string.Empty, string.Empty, subject, "Body", null, [], null);
+    }
+
+    private OutgoingMailMessage Outgoing(string subject)
+    {
+        return new OutgoingMailMessage(_account.EmailAddress, [new EmailAddress("friend@example.com")], [], [], subject, "Body");
+    }
+
+    private async Task<MailMessage> AddLocalCopyAsync(uint uid, Guid? draftId)
+    {
+        var draft = _server.Drafts.Messages[uid];
+        var message = new MailMessage(
+            Guid.NewGuid(),
+            _account.Id,
+            _draftsFolder.Id,
+            uid,
+            $"<draft-{uid}@example.com>",
+            draft.Message.Subject,
+            draft.Message.From,
+            DateTimeOffset.UnixEpoch,
+            true,
+            false,
+            false,
+            draft.Message.BodyText,
+            draft.Message.BodyText,
+            null,
+            draft.Message.To,
+            DraftId: draftId);
+        await _database.Messages.AddAsync(message);
+        return message;
+    }
+
+    private async Task<IReadOnlyList<MailMessage>> ListLocalDraftsFolderAsync()
+    {
+        return await _database.Messages.ListByFolderAsync(_account.Id, _draftsFolder.Id);
+    }
+
+    private async Task InitializeAsync(bool withDraftsFolder = true)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "badlook-sync-tests");
+        Directory.CreateDirectory(directory);
+        _database = new LocalMailDatabase(Path.Combine(directory, $"{Guid.NewGuid():N}.sqlite"));
+        await _database.InitializeAsync();
+
+        _account = new MailAccount(
+            Guid.NewGuid(),
+            "Me",
+            new EmailAddress("me@example.com"),
+            "imap.example.com",
+            993,
+            true,
+            "smtp.example.com",
+            465,
+            true);
+        await _database.Accounts.UpsertAsync(_account);
+
+        _draftsFolder = new MailFolder(Guid.NewGuid(), _account.Id, "Drafts", FakeMailServer.FakeDraftsFolder.FullName, MailFolderRole.Drafts);
+        if (withDraftsFolder)
+        {
+            await _database.Folders.AddAsync(_draftsFolder);
+        }
+    }
+}

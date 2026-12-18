@@ -1,0 +1,394 @@
+using Badlook.Core.Accounts;
+using Badlook.Core.Mail;
+
+namespace Badlook.Sync.Tests;
+
+/// <summary>
+/// In-memory IMAP stand-in. Every flag change bumps the folder's modseq, like CONDSTORE.
+/// </summary>
+internal sealed class FakeMailServer : IMailServerConnector
+{
+    public FakeFolder Inbox { get; } = new("INBOX", "INBOX", MailFolderRole.Inbox);
+
+    /// <summary>
+    /// Drafts folder; only used by the draft tests, so it is not listed to sync.
+    /// </summary>
+    public FakeDraftsFolder Drafts { get; } = new();
+
+    /// <summary>
+    /// Whether APPEND reports the new UID (UIDPLUS).
+    /// </summary>
+    public bool SupportsUidPlus { get; set; } = true;
+
+    /// <summary>
+    /// More folders to list besides the inbox (they hold no messages).
+    /// </summary>
+    public List<RemoteMailFolder> ExtraFolders { get; } = [];
+
+    /// <summary>
+    /// Inbox messages moved away, as (target folder, old UID, new UID).
+    /// </summary>
+    public List<(string Target, uint Uid, uint NewUid)> Moved { get; } = [];
+
+    public List<uint> DeletedForGood { get; } = [];
+
+    public List<string> CreatedFolders { get; } = [];
+
+    /// <summary>
+    /// Whether a folder created by Badlook gets its role from the server (CREATE-SPECIAL-USE).
+    /// </summary>
+    public bool SupportsCreateSpecialUse { get; set; }
+
+    public bool FailMoves { get; set; }
+
+    private uint _nextMovedUid = 500;
+
+    /// <summary>
+    /// Attachments of inbox messages, by UID; delivered with the message when it is fetched.
+    /// </summary>
+    public Dictionary<uint, IReadOnlyList<AttachmentData>> InboxAttachments { get; } = [];
+
+    public bool SupportsCondStore { get; set; } = true;
+
+    public List<MailFolderSyncState?> RequestedCheckpoints { get; } = [];
+
+    public List<IReadOnlyCollection<uint>> FetchedUidBatches { get; } = [];
+
+    /// <summary>Inbox messages' List-Unsubscribe and List-Unsubscribe-Post headers; others have none.</summary>
+    public Dictionary<uint, (string Unsubscribe, string Post)> InboxListHeaders { get; } = [];
+
+    /// <summary>UID batches asked for by header-only fetches.</summary>
+    public List<IReadOnlyCollection<uint>> ListHeaderFetches { get; } = [];
+
+    public List<(string FolderFullName, byte[] RawMessage, bool IsRead)> AppendedMessages { get; } = [];
+
+    public bool FailAppend { get; set; }
+
+    /// <summary>
+    /// Makes connecting fail, as when offline.
+    /// </summary>
+    public bool Offline { get; set; }
+
+    /// <summary>
+    /// Thrown by <see cref="ConnectAsync"/>, e.g. a login failure.
+    /// </summary>
+    public Exception? ConnectError { get; set; }
+
+    public bool FailSetFlags { get; set; }
+
+    public int SetFlagCalls { get; private set; }
+
+    public Task<IMailServerConnection> ConnectAsync(
+        MailAccount account,
+        AccountCredentials credentials,
+        CancellationToken cancellationToken = default)
+    {
+        if (Offline)
+            throw new IOException("Network unreachable");
+
+        if (ConnectError != null)
+            throw ConnectError;
+
+        return Task.FromResult<IMailServerConnection>(new Connection(this));
+    }
+
+    private MailingListHeaders ListHeadersOf(uint uid) =>
+        InboxListHeaders.TryGetValue(uid, out var headers)
+            ? new MailingListHeaders(uid, headers.Unsubscribe, headers.Post)
+            : new MailingListHeaders(uid, string.Empty, string.Empty);
+
+    internal sealed class FakeFolder(string name, string fullName, MailFolderRole role)
+    {
+        public string Name { get; } = name;
+        public string FullName { get; } = fullName;
+        public MailFolderRole Role { get; } = role;
+        public uint UidValidity { get; set; } = 1000;
+        public ulong HighestModSeq { get; private set; } = 1;
+        public SortedDictionary<uint, FakeMessage> Messages { get; } = [];
+
+        public void Add(uint uid, bool isRead = false, bool isFlagged = false)
+        {
+            Messages[uid] = new FakeMessage(uid, isRead, isFlagged, ++HighestModSeq);
+        }
+
+        public void SetFlags(uint uid, bool isRead, bool isFlagged)
+        {
+            Messages[uid] = new FakeMessage(uid, isRead, isFlagged, ++HighestModSeq);
+        }
+
+        public void Delete(uint uid)
+        {
+            Messages.Remove(uid);
+            HighestModSeq++;
+        }
+
+        public void ResetUidValidity(uint uidValidity, params uint[] uids)
+        {
+            UidValidity = uidValidity;
+            Messages.Clear();
+            foreach (var uid in uids)
+            {
+                Add(uid);
+            }
+        }
+    }
+
+    internal sealed record FakeMessage(uint Uid, bool IsRead, bool IsFlagged, ulong ModSeq);
+
+    internal sealed class FakeDraftsFolder
+    {
+        public const string FullName = "INBOX.Drafts";
+
+        private uint _nextUid = 1;
+
+        public SortedDictionary<uint, FakeDraft> Messages { get; } = [];
+
+        public uint Add(Guid? draftId, OutgoingMailMessage message)
+        {
+            var uid = _nextUid++;
+            Messages[uid] = new FakeDraft(uid, draftId, message);
+            return uid;
+        }
+    }
+
+    /// <param name="DraftId">Badlook's draft tag; null for a draft written in another mail program.</param>
+    internal sealed record FakeDraft(uint Uid, Guid? DraftId, OutgoingMailMessage Message);
+
+    private sealed class Connection(FakeMailServer server) : IMailServerConnection
+    {
+        public Task<IReadOnlyList<RemoteMailFolder>> ListFoldersAsync(CancellationToken cancellationToken = default)
+        {
+            var inbox = server.Inbox;
+            return Task.FromResult<IReadOnlyList<RemoteMailFolder>>(
+                [new RemoteMailFolder(inbox.Name, inbox.FullName, inbox.Role), .. server.ExtraFolders]);
+        }
+
+        public Task<RemoteFolderState?> GetFolderStateAsync(
+            string folderFullName,
+            MailFolderSyncState? since,
+            CancellationToken cancellationToken = default)
+        {
+            // Extra folders only hold what was moved into them
+            if (folderFullName != server.Inbox.FullName)
+            {
+                var moved = server.Moved.Where(move => move.Target == folderFullName).Select(move => move.NewUid).ToList();
+                return Task.FromResult<RemoteFolderState?>(new RemoteFolderState(1, null, moved, [], false));
+            }
+
+            server.RequestedCheckpoints.Add(since);
+            var folder = server.Inbox;
+
+            var useChangedSince = server.SupportsCondStore &&
+                                  since is { HighestModSeq: not null } &&
+                                  since.UidValidity == folder.UidValidity;
+
+            var flags = folder.Messages.Values
+                .Where(message => !useChangedSince || message.ModSeq > since!.HighestModSeq)
+                .Select(message => new MessageFlagState(message.Uid, message.IsRead, message.IsFlagged))
+                .ToList();
+
+            return Task.FromResult<RemoteFolderState?>(new RemoteFolderState(
+                folder.UidValidity,
+                server.SupportsCondStore ? folder.HighestModSeq : null,
+                folder.Messages.Keys.ToList(),
+                flags,
+                useChangedSince));
+        }
+
+        public Task<IReadOnlyList<RemoteMailMessage>> FetchMessagesAsync(
+            string folderFullName,
+            IReadOnlyCollection<uint> uids,
+            CancellationToken cancellationToken = default)
+        {
+            if (folderFullName == FakeDraftsFolder.FullName)
+            {
+                return Task.FromResult<IReadOnlyList<RemoteMailMessage>>(uids
+                    .Where(server.Drafts.Messages.ContainsKey)
+                    .Select(uid => ToRemoteDraft(server.Drafts.Messages[uid]))
+                    .ToList());
+            }
+
+            server.FetchedUidBatches.Add(uids);
+            var messages = uids
+                .Select(uid => server.Inbox.Messages[uid])
+                .Select(message => new RemoteMailMessage(
+                    message.Uid,
+                    $"<{server.Inbox.UidValidity}-{message.Uid}@example.com>",
+                    $"Message {message.Uid}",
+                    new EmailAddress("sender@example.com", "Sender"),
+                    DateTimeOffset.UnixEpoch.AddDays(message.Uid),
+                    message.IsRead,
+                    message.IsFlagged,
+                    server.InboxAttachments.ContainsKey(message.Uid),
+                    $"Preview {message.Uid}",
+                    $"Body {message.Uid}",
+                    null,
+                    Attachments: server.InboxAttachments.GetValueOrDefault(message.Uid),
+                    ListUnsubscribe: server.ListHeadersOf(message.Uid).ListUnsubscribe,
+                    ListUnsubscribePost: server.ListHeadersOf(message.Uid).ListUnsubscribePost))
+                .ToList();
+
+            return Task.FromResult<IReadOnlyList<RemoteMailMessage>>(messages);
+        }
+
+        public Task<IReadOnlyList<MailingListHeaders>> FetchListHeadersAsync(
+            string folderFullName,
+            IReadOnlyCollection<uint> uids,
+            CancellationToken cancellationToken = default)
+        {
+            server.ListHeaderFetches.Add(uids);
+            return Task.FromResult<IReadOnlyList<MailingListHeaders>>(uids
+                .Where(server.Inbox.Messages.ContainsKey)
+                .Select(server.ListHeadersOf)
+                .ToList());
+        }
+
+        public Task AppendAsync(string folderFullName, byte[] rawMessage, bool isRead, CancellationToken cancellationToken = default)
+        {
+            if (server.FailAppend)
+                throw new IOException("Append failed");
+
+            server.AppendedMessages.Add((folderFullName, rawMessage, isRead));
+            return Task.CompletedTask;
+        }
+
+        public Task SetReadStateAsync(string folderFullName, uint uid, bool isRead, CancellationToken cancellationToken = default)
+        {
+            server.SetFlagCalls++;
+            if (server.FailSetFlags)
+                throw new IOException("STORE failed");
+
+            var message = server.Inbox.Messages[uid];
+            server.Inbox.SetFlags(uid, isRead, message.IsFlagged);
+            return Task.CompletedTask;
+        }
+
+        public Task<MessageMoveResult> MoveAsync(string sourceFolderFullName, uint uid, string targetFolderFullName, CancellationToken cancellationToken = default)
+        {
+            if (server.FailMoves)
+                throw new IOException("MOVE failed");
+
+            if (!server.Inbox.Messages.ContainsKey(uid))
+                return Task.FromResult(new MessageMoveResult(false, null));
+
+            server.Inbox.Delete(uid);
+            var newUid = server._nextMovedUid++;
+            server.Moved.Add((targetFolderFullName, uid, newUid));
+            return Task.FromResult(new MessageMoveResult(true, server.SupportsUidPlus ? newUid : null));
+        }
+
+        public Task<bool> DeleteMessageAsync(string folderFullName, uint uid, CancellationToken cancellationToken = default)
+        {
+            var found = server.Inbox.Messages.ContainsKey(uid);
+            server.Inbox.Delete(uid);
+            server.DeletedForGood.Add(uid);
+            return Task.FromResult(found);
+        }
+
+        public Task<RemoteMailFolder> CreateFolderAsync(string name, MailFolderRole role, CancellationToken cancellationToken = default)
+        {
+            var folder = new RemoteMailFolder(name, $"INBOX.{name}", server.SupportsCreateSpecialUse ? role : MailFolderRole.Unknown);
+            server.CreatedFolders.Add(folder.FullName);
+            server.ExtraFolders.Add(folder);
+            return Task.FromResult(folder);
+        }
+
+        public Task<DraftSaveResult> SaveDraftAsync(
+            string folderFullName,
+            OutgoingMailMessage message,
+            Guid draftId,
+            uint? replacesUid,
+            CancellationToken cancellationToken = default)
+        {
+            var drafts = server.Drafts.Messages;
+            var uid = server.Drafts.Add(draftId, message);
+            var removed = drafts.Values
+                .Where(draft => draft.Uid != uid && (draft.DraftId == draftId || draft.Uid == replacesUid))
+                .Select(draft => draft.Uid)
+                .ToList();
+            removed.ForEach(old => drafts.Remove(old));
+
+            return Task.FromResult(new DraftSaveResult(server.SupportsUidPlus ? uid : null, removed));
+        }
+
+        public Task<IReadOnlyList<uint>> DeleteDraftAsync(
+            string folderFullName,
+            Guid draftId,
+            uint? uid,
+            CancellationToken cancellationToken = default)
+        {
+            var drafts = server.Drafts.Messages;
+            var removed = drafts.Values
+                .Where(draft => draft.DraftId == draftId || draft.Uid == uid)
+                .Select(draft => draft.Uid)
+                .ToList();
+            removed.ForEach(old => drafts.Remove(old));
+
+            return Task.FromResult<IReadOnlyList<uint>>(removed);
+        }
+
+        private static RemoteMailMessage ToRemoteDraft(FakeDraft draft)
+        {
+            return new RemoteMailMessage(
+                draft.Uid,
+                $"<draft-{draft.Uid}@example.com>",
+                draft.Message.Subject,
+                draft.Message.From,
+                DateTimeOffset.UnixEpoch,
+                IsRead: true,
+                IsFlagged: false,
+                HasAttachments: draft.Message.Attachments is { Count: > 0 },
+                draft.Message.BodyText,
+                draft.Message.BodyText,
+                draft.Message.BodyHtml,
+                draft.Message.To,
+                draft.Message.Cc,
+                null,
+                draft.Message.References,
+                draft.Message.Bcc,
+                draft.Message.InReplyTo,
+                draft.DraftId,
+                draft.Message.Attachments);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
+/// Credentials in memory. By default every account has a password, like a fully set-up machine.
+/// </summary>
+internal sealed class FakeCredentialStore(bool everyAccountHasPassword = true) : ICredentialStore
+{
+    public Dictionary<string, AccountCredentials> Saved { get; } = [];
+
+    public bool Unavailable { get; set; }
+
+    public Task<AccountCredentials?> GetAsync(MailAccount account, CancellationToken cancellationToken = default)
+    {
+        ThrowIfUnavailable();
+        return Task.FromResult(Saved.TryGetValue(account.EmailAddress.NormalizedAddress, out var saved)
+            ? saved
+            : everyAccountHasPassword ? new AccountCredentials("user", "password") : null);
+    }
+
+    public Task SaveAsync(MailAccount account, AccountCredentials credentials, CancellationToken cancellationToken = default)
+    {
+        ThrowIfUnavailable();
+        Saved[account.EmailAddress.NormalizedAddress] = credentials;
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteAsync(MailAccount account, CancellationToken cancellationToken = default)
+    {
+        ThrowIfUnavailable();
+        Saved.Remove(account.EmailAddress.NormalizedAddress);
+        return Task.CompletedTask;
+    }
+
+    private void ThrowIfUnavailable()
+    {
+        if (Unavailable)
+            throw new CredentialStoreUnavailableException("No keyring");
+    }
+}

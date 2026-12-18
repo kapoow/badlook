@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Badlook.Core/Badlook.Core.csproj" />
+    <Project Path="src/Badlook.Credentials/Badlook.Credentials.csproj" />
+    <Project Path="src/Badlook.Mail/Badlook.Mail.csproj" />
+    <Project Path="src/Badlook.Storage/Badlook.Storage.csproj" />
+    <Project Path="src/Badlook.Sync/Badlook.Sync.csproj" />
+    <Project Path="src/Badlook.UI/Badlook.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Badlook.Core.Tests/Badlook.Core.Tests.csproj" />
+    <Project Path="tests/Badlook.Credentials.Tests/Badlook.Credentials.Tests.csproj" />
+    <Project Path="tests/Badlook.Storage.Tests/Badlook.Storage.Tests.csproj" />
+    <Project Path="tests/Badlook.Sync.Tests/Badlook.Sync.Tests.csproj" />
+    <Project Path="tests/Badlook.UI.Tests/Badlook.UI.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Badlook.Screenshots/Badlook.Screenshots.csproj" />
+  </Folder>
+</Solution>

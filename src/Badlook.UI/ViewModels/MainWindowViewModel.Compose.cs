@@ -1,0 +1,413 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Input;
+using Avalonia.Media;
+using Badlook.Core.Accounts;
+using Badlook.Core.Mail;
+using Badlook.Core.Settings;
+using Badlook.Sync;
+
+namespace Badlook.UI.ViewModels;
+
+// Compose, reply, forward and send, in floating drafts along the bottom of the window
+public partial class MainWindowViewModel
+{
+    public const double ComposerWidth = 540;
+    public const double MinimizedComposerWidth = 240;
+    private const double ComposerSpacing = 12;
+    private const double ComposerStripMargin = 16;
+    private const double MaxComposerHeight = 560;
+
+    private MailSendService? _sendService;
+    private double _composerAreaWidth = 1200;
+    private double _composerAreaHeight = 750;
+
+    public ICommand NewMessageCommand { get; }
+    public ICommand ReplyCommand { get; }
+    public ICommand ReplyAllCommand { get; }
+    public ICommand ForwardCommand { get; }
+
+    public bool HasSelectedMessage => SelectedMessage != null;
+
+    public bool ShowNoMessageSelected => SelectedMessage == null;
+
+    public bool ShowReader => SelectedMessage != null;
+
+    /// <summary>
+    /// Open drafts, newest first. The newest sits leftmost in the strip, like Proton Mail.
+    /// </summary>
+    public ObservableCollection<ComposerViewModel> Composers { get; }
+
+    public ComposerViewModel? ExpandedComposer => Composers.FirstOrDefault(composer => composer.IsExpanded);
+
+    public bool HasExpandedComposer => ExpandedComposer != null;
+
+    public double ComposerHeight => Math.Clamp(_composerAreaHeight - 16, 220, MaxComposerHeight);
+
+    /// <summary>
+    /// Called by the view with the space drafts can use; minimizes older drafts that no longer fit.
+    /// </summary>
+    public void SetComposerArea(double width, double height)
+    {
+        _composerAreaWidth = width;
+        _composerAreaHeight = height;
+        OnPropertyChanged(nameof(ComposerHeight));
+        foreach (var composer in Composers)
+        {
+            composer.OnComposerHeightChanged();
+        }
+
+        FitComposers(keepOpen: Composers.FirstOrDefault(composer => composer.IsActive));
+    }
+
+    private async Task StartNewMessageAsync()
+    {
+        // Send from the account being looked at; in the unified inbox, as chosen in Settings
+        var accountId = NewMessageSender.Choose(
+            _settings,
+            _accounts,
+            SelectedFolder is { Kind: SidebarItemKind.Folder } folder ? folder.AccountId : null,
+            SelectedMessage?.AccountId);
+
+        await OpenComposerAsync("New message", ComposeDraft.Empty, string.Empty, [], accountId, sourceKey: null, Guid.NewGuid(), isStored: false);
+    }
+
+    private async Task StartReplyAsync(bool replyAll)
+    {
+        var original = await LoadSelectedMessageAsync();
+        var account = original == null ? null : FindAccount(original.AccountId);
+        if (original == null || account == null)
+            return;
+
+        await OpenComposerAsync(
+            replyAll ? "Reply all" : "Reply",
+            MailComposer.CreateReply(original, account.EmailAddress, replyAll),
+            string.Empty,
+            [],
+            account.Id,
+            $"{(replyAll ? "reply-all" : "reply")}:{original.Id}",
+            Guid.NewGuid(),
+            isStored: false);
+    }
+
+    private async Task StartForwardAsync()
+    {
+        var original = await LoadSelectedMessageAsync();
+        if (original == null)
+            return;
+
+        // A forward carries the original's attachments, like in Proton Mail
+        IReadOnlyList<AttachmentData> attachments = [];
+        if (original.HasAttachments && _attachmentService is { } attachmentService)
+        {
+            try
+            {
+                attachments = await Task.Run(() => attachmentService.GetAttachmentDataAsync(original.Id));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Failed to load attachments to forward: {ex.Message}");
+                StatusText = "Forwarding without the attachments: they can't be loaded while offline";
+            }
+        }
+
+        await OpenComposerAsync(
+            "Forward",
+            MailComposer.CreateForward(original),
+            string.Empty,
+            attachments,
+            original.AccountId,
+            $"forward:{original.Id}",
+            Guid.NewGuid(),
+            isStored: false);
+    }
+
+    /// <param name="fromAccountId">The account to send from, or null to leave the choice to the user.</param>
+    /// <param name="isStored">The draft is already in the local store (restored or picked from Drafts).</param>
+    /// <param name="minimized">Open as a bar only, e.g. drafts restored at startup.</param>
+    private async Task OpenComposerAsync(
+        string title,
+        ComposeDraft draft,
+        string bcc,
+        IReadOnlyList<AttachmentData> attachments,
+        Guid? fromAccountId,
+        string? sourceKey,
+        Guid draftId,
+        bool isStored,
+        bool minimized = false)
+    {
+        // A new draft sends the expanded one back to the strip; get its last typing before its editor goes
+        await FlushExpandedAsync();
+
+        // Replying to the same message again, or opening a draft already open, brings that draft back
+        if (Composers.FirstOrDefault(composer =>
+                composer.DraftId == draftId || (sourceKey != null && composer.SourceKey == sourceKey)) is { } existing)
+        {
+            SetDraftMinimized(existing, false);
+            return;
+        }
+
+        // Every other draft can be minimized to make room; if even that is not enough, refuse
+        var othersMinimized = Composers.Sum(composer => MinimizedComposerWidth + ComposerSpacing);
+        var width = minimized ? MinimizedComposerWidth : ComposerWidth;
+        if (width + othersMinimized + 2 * ComposerStripMargin > _composerAreaWidth)
+        {
+            StatusText = "Too many drafts open. Send or close one first.";
+            return;
+        }
+
+        var accounts = _accounts
+            .Select(account => new AccountOption(
+                account.Id,
+                $"{account.DisplayName} <{account.EmailAddress.Address}>",
+                _accountBrushes.GetValueOrDefault(account.Id, Brushes.Transparent)))
+            .ToList();
+
+        var composer = new ComposerViewModel(
+            this,
+            draftId,
+            isStored,
+            title,
+            draft,
+            bcc,
+            attachments,
+            accounts,
+            accounts.FirstOrDefault(option => option.Id == fromAccountId),
+            sourceKey)
+        {
+            IsMinimized = minimized,
+        };
+
+        // A new draft goes into the strip, so a centred one steps back into it too
+        foreach (var expanded in Composers.Where(other => other.IsExpanded))
+        {
+            expanded.IsExpanded = false;
+        }
+
+        Composers.Insert(0, composer);
+        if (!minimized)
+        {
+            FitComposers(keepOpen: composer);
+            Activate(composer);
+        }
+
+        OnExpandedComposerChanged();
+    }
+
+    public void SetDraftMinimized(ComposerViewModel composer, bool minimized)
+    {
+        if (minimized)
+        {
+            composer.IsExpanded = false;
+            composer.IsMinimized = true;
+        }
+        else
+        {
+            composer.IsMinimized = false;
+            FitComposers(keepOpen: composer);
+            Activate(composer);
+        }
+
+        OnExpandedComposerChanged();
+    }
+
+    public async Task SetDraftMinimizedAsync(ComposerViewModel composer, bool minimized)
+    {
+        if (minimized)
+        {
+            await composer.FlushEditorAsync();
+            if (!Composers.Contains(composer))
+                return;
+        }
+
+        SetDraftMinimized(composer, minimized);
+    }
+
+    /// <summary>
+    /// Moves a draft to the centre or back to the strip. The expanded view's editor is thrown away when
+    /// a draft leaves the centre, and the page reports typing only after a short pause, so the last of
+    /// it is fetched first; otherwise collapsing right after typing loses it (F11 in SMOKE_TEST_WINDOWS.md).
+    /// </summary>
+    public async Task SetDraftExpandedAsync(ComposerViewModel composer, bool expanded)
+    {
+        await composer.FlushEditorAsync();
+        await FlushExpandedAsync();
+        if (!Composers.Contains(composer))
+            return;
+
+        SetDraftExpanded(composer, expanded);
+    }
+
+    private void SetDraftExpanded(ComposerViewModel composer, bool expanded)
+    {
+        foreach (var other in Composers.Where(other => other != composer))
+        {
+            other.IsExpanded = false;
+        }
+
+        composer.IsMinimized = false;
+        composer.IsExpanded = expanded;
+        if (!expanded)
+        {
+            FitComposers(keepOpen: composer);
+        }
+
+        Activate(composer);
+        OnExpandedComposerChanged();
+    }
+
+    /// <summary>
+    /// Takes the composer off the screen. What happens to the stored draft is up to the caller.
+    /// </summary>
+    private void RemoveComposer(ComposerViewModel composer)
+    {
+        var wasActive = composer.IsActive;
+        Composers.Remove(composer);
+
+        if (wasActive && Composers.FirstOrDefault(other => !other.IsMinimized) is { } next)
+        {
+            Activate(next);
+        }
+
+        OnExpandedComposerChanged();
+    }
+
+    public void Activate(ComposerViewModel composer)
+    {
+        foreach (var other in Composers)
+        {
+            other.IsActive = other == composer;
+        }
+    }
+
+    /// <summary>
+    /// Minimizes the oldest open drafts until the strip fits the window.
+    /// </summary>
+    private void FitComposers(ComposerViewModel? keepOpen)
+    {
+        while (StripWidth() > _composerAreaWidth &&
+               Composers.LastOrDefault(composer => composer.IsOpenInStrip && composer != keepOpen) is { } oldest)
+        {
+            oldest.IsMinimized = true;
+        }
+    }
+
+    private double StripWidth()
+    {
+        var inStrip = Composers.Where(composer => composer.IsInStrip).ToList();
+        return inStrip.Sum(composer => composer.StripWidth)
+               + Math.Max(0, inStrip.Count - 1) * ComposerSpacing
+               + 2 * ComposerStripMargin;
+    }
+
+    private Task FlushExpandedAsync() => ExpandedComposer?.FlushEditorAsync() ?? Task.CompletedTask;
+
+    private void OnExpandedComposerChanged()
+    {
+        OnPropertyChanged(nameof(ExpandedComposer));
+        OnPropertyChanged(nameof(HasExpandedComposer));
+        foreach (var composer in Composers)
+        {
+            composer.OnExpandedComposerChanged();
+        }
+    }
+
+    public async Task SendDraftAsync(ComposerViewModel draft)
+    {
+        if (draft.IsSending || _sendService == null)
+            return;
+
+        await draft.FlushEditorAsync();
+
+        if (!EmailAddressList.TryParse(draft.To, out var to, out var error) ||
+            !EmailAddressList.TryParse(draft.Cc, out var cc, out error) ||
+            !EmailAddressList.TryParse(draft.Bcc, out var bcc, out error))
+        {
+            draft.Error = error;
+            return;
+        }
+
+        if (to.Count + cc.Count + bcc.Count == 0)
+        {
+            draft.Error = "Add at least one recipient.";
+            return;
+        }
+
+        var account = draft.FromAccount == null ? null : FindAccount(draft.FromAccount.Id);
+        if (account == null)
+        {
+            draft.Error = "Choose an account to send from.";
+            return;
+        }
+
+        // The account's address is stored without a name; the name lives on the account
+        var from = new EmailAddress(account.EmailAddress.Address, account.DisplayName);
+
+        var message = new OutgoingMailMessage(
+            from,
+            to,
+            cc,
+            bcc,
+            draft.Subject.Trim(),
+            draft.BodyText,
+            draft.InReplyTo,
+            draft.References,
+            draft.Attachments.Select(attachment => attachment.Data).ToList(),
+            draft.BodyHtml);
+
+        draft.IsSending = true;
+        draft.Error = null;
+        StatusText = "Sending...";
+
+        try
+        {
+            var sendService = _sendService;
+            var accountId = account.Id;
+            var result = await Task.Run(() => sendService.SendAsync(accountId, message));
+
+            draft.IsSending = false;
+            RemoveComposer(draft);
+            _ = RememberLastSentFromAsync(account.EmailAddress.Address);
+
+            // Sent, so it no longer belongs in Drafts
+            _ = DeleteStoredDraftAsync(draft);
+            StatusText = result.SavedToSentFolder
+                ? "Message sent"
+                : "Message sent, but a copy could not be saved to Sent";
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Send error: {ex}");
+            draft.IsSending = false;
+            draft.Error = $"Sending failed: {ex.Message}";
+            StatusText = "Sending failed";
+            return;
+        }
+
+        // Pull the Sent copy into the local store, keeping the send result visible afterwards
+        // The worker waits for a sync already in progress, then runs a fresh one
+        if (_syncWorker != null)
+        {
+            _statusAfterNextSync = StatusText;
+            await _syncWorker.SyncNowAsync();
+        }
+    }
+
+    private async Task<MailMessage?> LoadSelectedMessageAsync()
+    {
+        var selected = SelectedMessage;
+        if (selected == null || _messageRepository == null)
+            return null;
+
+        var messageRepository = _messageRepository;
+        return await Task.Run(() => messageRepository.GetByIdAsync(selected.Id));
+    }
+
+    private MailAccount? FindAccount(Guid accountId)
+    {
+        return _accounts.FirstOrDefault(account => account.Id == accountId);
+    }
+}

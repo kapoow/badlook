@@ -1,0 +1,204 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Badlook.UI.ViewModels"
+        xmlns:icons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+        x:Class="Badlook.UI.Views.AccountWindow"
+        x:DataType="vm:AccountEditorViewModel"
+        Title="{Binding Title}"
+        Width="540"
+        SizeToContent="Height"
+        MaxHeight="820"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource SurfaceBrush}">
+
+    <Window.Styles>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="TextBox, ComboBox">
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+    </Window.Styles>
+
+    <DockPanel Margin="28,22,28,22">
+        <TextBlock DockPanel.Dock="Top"
+                   Text="{Binding Title}"
+                   FontSize="20"
+                   FontWeight="SemiBold"
+                   Foreground="{StaticResource TextPrimaryBrush}"
+                   Margin="0,0,0,18"/>
+
+        <!-- Buttons -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,22,0,0">
+            <Button DockPanel.Dock="Left"
+                    Classes="subtle"
+                    Command="{Binding TestCommand}"
+                    ToolTip.Tip="Log in to both servers without saving">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <icons:MaterialIcon Kind="LanConnect" Width="16" Height="16"/>
+                    <TextBlock Text="Test connection" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button Classes="subtle" Content="Cancel" IsCancel="True" Click="CancelButton_Click"/>
+                <Button Classes="accent"
+                        Content="{Binding SaveButtonText}"
+                        IsDefault="True"
+                        IsEnabled="{Binding IsNotBusy}"
+                        Padding="18,6"
+                        Click="SaveButton_Click"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Scrolls when the server settings make it taller than the window may get; the buttons stay put -->
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+        <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="96,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="10">
+                <TextBlock Classes="label" Text="Name"/>
+                <TextBox Grid.Column="1" Text="{Binding DisplayName}" PlaceholderText="Shown to the people you write to"/>
+                <TextBlock Grid.Row="1" Classes="label" Text="Email"/>
+                <TextBox x:Name="EmailBox" Grid.Row="1" Grid.Column="1" Text="{Binding EmailAddress}" PlaceholderText="you@example.com"/>
+                <TextBlock Grid.Row="2" Classes="label" Text="Password"/>
+                <TextBox Grid.Row="2" Grid.Column="1"
+                         Text="{Binding Password}"
+                         PasswordChar="•"
+                         RevealPassword="{Binding #ShowPassword.IsChecked}"
+                         PlaceholderText="{Binding PasswordPlaceholder}">
+                    <TextBox.InnerRightContent>
+                        <ToggleButton x:Name="ShowPassword"
+                                      Classes="subtle"
+                                      Background="Transparent"
+                                      BorderThickness="0"
+                                      Padding="8,0"
+                                      ToolTip.Tip="Show password">
+                            <icons:MaterialIcon Kind="EyeOutline" Width="16" Height="16"/>
+                        </ToggleButton>
+                    </TextBox.InnerRightContent>
+                </TextBox>
+            </Grid>
+
+            <Grid ColumnDefinitions="96,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+                <TextBlock Classes="label" Text="Provider"/>
+                <ComboBox Grid.Column="1" ItemsSource="{Binding Providers}" SelectedItem="{Binding SelectedProvider, Mode=TwoWay}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProviderOption">
+                            <TextBlock Text="{Binding Display}"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Grid.Row="1" Grid.Column="1"
+                           Classes="hint"
+                           Text="{Binding ProviderNote}"
+                           IsVisible="{Binding HasProviderNote}"/>
+            </Grid>
+
+            <Button Classes="subtle"
+                    Command="{Binding ToggleServerSettingsCommand}"
+                    Content="{Binding ServerSettingsToggleText}"
+                    FontSize="12.5"
+                    Padding="8,4"
+                    Margin="88,-4,0,0"/>
+
+            <!-- Server settings -->
+            <StackPanel Spacing="10" IsVisible="{Binding ShowServerSettings}">
+                <Grid ColumnDefinitions="96,*">
+                    <TextBlock Classes="label" Text="Username"/>
+                    <TextBox Grid.Column="1" Text="{Binding Username}" PlaceholderText="Usually the email address"/>
+                </Grid>
+
+                <TextBlock Classes="section" Text="Incoming mail (IMAP)" Margin="0,4,0,0"/>
+                <Grid ColumnDefinitions="96,*,8,74,8,110">
+                    <TextBlock Classes="label" Text="Server"/>
+                    <TextBox Grid.Column="1" Text="{Binding ImapHost}" PlaceholderText="imap.example.com"/>
+                    <TextBox Grid.Column="3" Text="{Binding ImapPort}" ToolTip.Tip="Port"/>
+                    <ComboBox Grid.Column="5" ItemsSource="{Binding SecurityOptions}" SelectedItem="{Binding ImapSecurity, Mode=TwoWay}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SecurityOption">
+                                <TextBlock Text="{Binding Display}"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </Grid>
+
+                <TextBlock Classes="section" Text="Outgoing mail (SMTP)" Margin="0,4,0,0"/>
+                <Grid ColumnDefinitions="96,*,8,74,8,110">
+                    <TextBlock Classes="label" Text="Server"/>
+                    <TextBox Grid.Column="1" Text="{Binding SmtpHost}" PlaceholderText="smtp.example.com"/>
+                    <TextBox Grid.Column="3" Text="{Binding SmtpPort}" ToolTip.Tip="Port"/>
+                    <ComboBox Grid.Column="5" ItemsSource="{Binding SecurityOptions}" SelectedItem="{Binding SmtpSecurity, Mode=TwoWay}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SecurityOption">
+                                <TextBlock Text="{Binding Display}"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </Grid>
+
+                <!-- Which folder is Sent, Trash, ... -->
+                <StackPanel Spacing="8" IsVisible="{Binding HasFolderRoles}">
+                    <TextBlock Classes="section" Text="Folders" Margin="0,4,0,0"/>
+                    <ItemsControl ItemsSource="{Binding FolderRoleRows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:FolderRoleRowViewModel">
+                                <Grid ColumnDefinitions="96,*" RowDefinitions="Auto,Auto" Margin="0,0,0,8">
+                                    <TextBlock Classes="label" Text="{Binding Label}"/>
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding Choices}" SelectedItem="{Binding Selected, Mode=TwoWay}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:FolderChoice">
+                                                <TextBlock Text="{Binding Display}"/>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Classes="hint" Text="{Binding Hint}" Margin="2,3,0,0"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Connection test -->
+            <Border Classes="chip" Padding="12,10" IsVisible="{Binding HasResults}">
+                <Grid ColumnDefinitions="Auto,8,Auto,10,*" RowDefinitions="Auto,6,Auto">
+                    <Panel>
+                        <icons:MaterialIcon Kind="CheckCircle" Width="16" Height="16" Foreground="{StaticResource SuccessBrush}" IsVisible="{Binding ImapOk}"/>
+                        <icons:MaterialIcon Kind="AlertCircleOutline" Width="16" Height="16" Foreground="{StaticResource ErrorBrush}" IsVisible="{Binding !ImapOk}"/>
+                    </Panel>
+                    <TextBlock Grid.Column="2" Text="Incoming" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="4" Text="{Binding ImapResult}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <Panel Grid.Row="2">
+                        <icons:MaterialIcon Kind="CheckCircle" Width="16" Height="16" Foreground="{StaticResource SuccessBrush}" IsVisible="{Binding SmtpOk}"/>
+                        <icons:MaterialIcon Kind="AlertCircleOutline" Width="16" Height="16" Foreground="{StaticResource ErrorBrush}" IsVisible="{Binding !SmtpOk}"/>
+                    </Panel>
+                    <TextBlock Grid.Row="2" Grid.Column="2" Text="Outgoing" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Row="2" Grid.Column="4" Text="{Binding SmtpResult}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
+                </Grid>
+            </Border>
+
+            <TextBlock Text="{Binding Error}"
+                       IsVisible="{Binding HasError}"
+                       Foreground="{StaticResource ErrorBrush}"
+                       TextWrapping="Wrap"/>
+
+            <TextBlock Classes="hint"
+                       Text="The password is kept in your system's keyring (Windows Credential Manager on Windows), never in Badlook's files."/>
+        </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>
