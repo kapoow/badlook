@@ -11,6 +11,7 @@
     <InternalsVisibleTo Include="Badlook.UI.Tests" />
     <Folder Include="Models\" />
     <AvaloniaResource Include="Assets\**" />
+    <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <!-- The compose editor's page, loaded from next to the app (Views/Editor/HtmlEditor.cs) -->
     <None Include="Editor\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

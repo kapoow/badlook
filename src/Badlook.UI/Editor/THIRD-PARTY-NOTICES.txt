@@ -23,3 +23,6 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 
 purify.min.js: DOMPurify 3.4.17 (https://github.com/cure53/DOMPurify), Apache-2.0 OR MPL-2.0
+Copyright (c) Cure53 and other contributors.
+Badlook distributes DOMPurify under the Apache License, Version 2.0.
+The full license is in Apache-2.0.txt in this directory.

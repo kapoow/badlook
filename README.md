@@ -39,3 +39,9 @@ Choose **Add account**, select a provider or enter your server settings, then cl
 passwords in Windows Credential Manager or your Linux keyring. OAuth is not yet supported.
 
 Press **?** in the inbox for keyboard shortcuts.
+
+## License
+
+Badlook is licensed under the [GNU General Public License, version 3 only](LICENSE)
+(`GPL-3.0-only`). Third-party components retain their own licenses. See the
+[editor notices](src/Badlook.UI/Editor/THIRD-PARTY-NOTICES.txt) for Squire and DOMPurify.
