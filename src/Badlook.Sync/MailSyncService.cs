@@ -106,6 +106,11 @@ public sealed class MailSyncService
             {
                 await SyncAccountAsync(account, counters, cancellationToken);
             }
+            catch (MailboxChangedException)
+            {
+                // Edited during the sync; the next one uses the new mailbox
+                Console.WriteLine("Sync of the account stopped: it now uses another mailbox");
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Console.WriteLine($"✗ Sync failed for the account: {ex.GetType().Name}");
@@ -200,7 +205,7 @@ public sealed class MailSyncService
             if (before == folder)
                 continue;
 
-            await _folderRepository.UpsertAsync(folder, cancellationToken);
+            await _folderRepository.UpsertFromServerAsync(folder, account, cancellationToken);
             changed++;
         }
 
@@ -214,6 +219,11 @@ public sealed class MailSyncService
         CancellationToken cancellationToken)
     {
         var localFolders = await _folderRepository.ListByAccountAsync(account.Id, cancellationToken);
+
+        // Read after the folders: if the account still uses this mailbox, they are this mailbox's
+        // (an account pointed elsewhere loses its folders, and they can't be added back from here)
+        if ((await _accountRepository.GetByIdAsync(account.Id, cancellationToken))?.MailboxId != account.MailboxId)
+            throw new MailboxChangedException();
 
         foreach (var localFolder in localFolders)
         {

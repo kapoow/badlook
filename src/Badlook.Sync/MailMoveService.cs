@@ -200,7 +200,7 @@ public sealed class MailMoveService
 
         foreach (var resolved in FolderRoles.Resolve(folders))
         {
-            await _folderRepository.UpsertAsync(resolved, cancellationToken);
+            await _folderRepository.UpsertFromServerAsync(resolved, account, cancellationToken);
         }
 
         return await _folderRepository.GetByRoleAsync(account.Id, role, cancellationToken)

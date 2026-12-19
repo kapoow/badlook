@@ -55,7 +55,8 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
                 imap_use_ssl,
                 smtp_host,
                 smtp_port,
-                smtp_use_ssl
+                smtp_use_ssl,
+                mailbox_id
             )
             VALUES (
                 $id,
@@ -67,7 +68,8 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
                 $imap_use_ssl,
                 $smtp_host,
                 $smtp_port,
-                $smtp_use_ssl
+                $smtp_use_ssl,
+                $mailbox_id
             )
             ON CONFLICT(id) DO UPDATE SET
                 display_name = excluded.display_name,
@@ -95,6 +97,45 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<MailAccount> ReplaceMailboxAsync(MailAccount account, CancellationToken cancellationToken = default)
+    {
+        var replaced = account with { MailboxId = Guid.NewGuid() };
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Folders take their mail, queued moves and flag changes, conflicts and search keys with them.
+        // A draft keeps its text and attachments; a later save uploads it to the new mailbox.
+        command.CommandText = """
+            DELETE FROM drafts WHERE account_id = $id AND is_deleted = 1;
+            UPDATE drafts SET uploaded_revision = 0, uploaded_folder_id = NULL,
+                replaces_folder_id = NULL, replaces_uid = NULL, replaces_uid_validity = 0
+            WHERE account_id = $id;
+            DELETE FROM folders WHERE account_id = $id;
+            DELETE FROM messages WHERE account_id = $id;
+            UPDATE accounts SET
+                display_name = $display_name,
+                email_address = $email_address,
+                normalized_email_address = $normalized_email_address,
+                imap_host = $imap_host,
+                imap_port = $imap_port,
+                imap_use_ssl = $imap_use_ssl,
+                smtp_host = $smtp_host,
+                smtp_port = $smtp_port,
+                smtp_use_ssl = $smtp_use_ssl,
+                mailbox_id = $mailbox_id,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = $id;
+            SELECT changes();
+            """;
+        AddAccountParameters(command, replaced);
+        var updated = (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0L);
+        if (updated != 1)
+            throw new InvalidOperationException("The account is gone.");
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return replaced;
+    }
+
     private static void AddAccountParameters(SqliteCommand command, MailAccount account)
     {
         AddParameter(command, "$id", ToSqliteId(account.Id));
@@ -107,6 +148,7 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
         AddParameter(command, "$smtp_host", account.SmtpHost);
         AddParameter(command, "$smtp_port", account.SmtpPort);
         AddParameter(command, "$smtp_use_ssl", account.SmtpUseSsl ? 1 : 0);
+        AddParameter(command, "$mailbox_id", ToSqliteId(account.MailboxId));
     }
 
     private static MailAccount ReadAccount(SqliteDataReader reader)
@@ -120,7 +162,8 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
             GetBoolean(reader, "imap_use_ssl"),
             reader.GetString(reader.GetOrdinal("smtp_host")),
             reader.GetInt32(reader.GetOrdinal("smtp_port")),
-            GetBoolean(reader, "smtp_use_ssl"));
+            GetBoolean(reader, "smtp_use_ssl"),
+            GetGuid(reader, "mailbox_id"));
     }
 
     private const string AccountSelectSql = """
@@ -134,7 +177,8 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
             imap_use_ssl,
             smtp_host,
             smtp_port,
-            smtp_use_ssl
+            smtp_use_ssl,
+            mailbox_id
         FROM accounts
         """;
 }

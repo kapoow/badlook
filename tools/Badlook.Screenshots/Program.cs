@@ -225,6 +225,7 @@ static void Render(string state, string databasePath, IAppSettingsStore settings
             return;
         }
         case "accountfolders":
+        case "accountmailbox":
         {
             // Editing the first account, with the server settings and folders open
             var settings = viewModel.CreateSettingsViewModel();
@@ -232,6 +233,9 @@ static void Render(string state, string databasePath, IAppSettingsStore settings
             Settle(() => settings.AccountRows.Count > 0);
             var editor = viewModel.CreateAccountEditor(settings.AccountRows[0].Account);
             editor.ShowServerSettings = true;
+            // Another incoming server: the dialog says what saving does to the downloaded mail
+            if (state == "accountmailbox")
+                editor.ImapHost = "imap.other.example";
             RenderDialog(new AccountWindow { DataContext = editor }, state, outDir);
             window.Close();
             return;

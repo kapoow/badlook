@@ -65,52 +65,69 @@ public sealed class AccountSetupService
     }
 
     /// <summary>
-    /// Adds or updates the account. <paramref name="credentials"/> null keeps the stored password
-    /// (moved along if the address changed). Throws <see cref="InvalidOperationException"/> if another
-    /// account already uses the address, and <see cref="CredentialStoreUnavailableException"/> if the
-    /// password can't be stored; the account is not saved then.
+    /// Adds or updates the account. <paramref name="credentials"/> null keeps the stored login (moved along if
+    /// the address changed). Another incoming server or username may be another mailbox: then the mail,
+    /// folders and queued changes kept for the old one are removed, so nothing meant for it reaches the new one.
+    /// Throws <see cref="InvalidOperationException"/> if another account already uses the address, and
+    /// <see cref="CredentialStoreUnavailableException"/> if the password can't be stored; nothing is saved then.
     /// </summary>
-    public async Task SaveAsync(MailAccount account, AccountCredentials? credentials, CancellationToken cancellationToken = default)
+    /// <returns>True if the account was pointed at another mailbox.</returns>
+    public async Task<bool> SaveAsync(MailAccount account, AccountCredentials? credentials, CancellationToken cancellationToken = default)
     {
         var accounts = await _accountRepository.ListAsync(cancellationToken);
         if (accounts.Any(other => other.Id != account.Id && other.EmailAddress.Equals(account.EmailAddress)))
             throw new InvalidOperationException($"{account.EmailAddress.Address} is already added.");
 
         var existing = accounts.FirstOrDefault(other => other.Id == account.Id);
+        if (existing == null && credentials == null)
+            throw new InvalidOperationException("Enter the account password.");
         if (existing != null && credentials == null && !existing.HasSameServers(account))
             throw new InvalidOperationException("Re-enter the password for the new server settings.");
 
-        var addressChanged = existing != null && !existing.EmailAddress.Equals(account.EmailAddress);
+        // The stored login moves to a new address, and tells whether this still is the same mailbox
+        var current = existing != null && (credentials != null || !existing.EmailAddress.Equals(account.EmailAddress))
+            ? await _credentialStore.GetAsync(existing, cancellationToken)
+            : null;
+        credentials ??= current;
+        var otherMailbox = existing != null && credentials != null
+            && existing.IsOtherMailbox(current?.Username, account, credentials.Username);
 
-        if (existing == null && credentials == null)
-            throw new InvalidOperationException("Enter the account password.");
-
-        var old = addressChanged ? await _credentialStore.GetAsync(existing!, cancellationToken) : null;
-        credentials ??= old;
-        var previous = credentials == null ? null : await _credentialStore.GetAsync(account, cancellationToken);
+        // Logins are stored per address and servers. The old one is removed only once the database
+        // uses the new settings, so a crash in between can't pair a password with the wrong server.
+        var sameKey = existing != null && existing.EmailAddress.Equals(account.EmailAddress) && existing.HasSameServers(account);
         if (credentials != null)
             await _credentialStore.SaveAsync(account, credentials, cancellationToken);
 
-        var removed = false;
         try
         {
-            if (addressChanged && old != null)
-            {
-                await _credentialStore.DeleteAsync(existing!, cancellationToken);
-                removed = true;
-            }
-            await _accountRepository.UpsertAsync(account, cancellationToken);
+            if (otherMailbox)
+                await _accountRepository.ReplaceMailboxAsync(account, cancellationToken);
+            else
+                await _accountRepository.UpsertAsync(account, cancellationToken);
         }
         catch (Exception ex)
         {
             // Keyring and SQLite cannot share a transaction. Compensate even on cancellation.
-            if (removed)
-                await RestoreAsync(existing!, old);
             if (credentials != null)
-                await RestoreAsync(account, previous);
+                await RestoreAsync(account, sameKey ? current : null);
             if (ex is OperationCanceledException or CredentialStoreUnavailableException) throw;
             throw new InvalidOperationException("Could not save the account. Check local storage and retry.", ex);
         }
+
+        if (existing != null && !sameKey)
+        {
+            try
+            {
+                await _credentialStore.DeleteAsync(existing, CancellationToken.None);
+            }
+            catch (CredentialStoreUnavailableException ex)
+            {
+                // Unused from now on; removed with the account later
+                Console.WriteLine($"Could not remove the login for the old account settings: {ex.GetType().Name}");
+            }
+        }
+
+        return otherMailbox;
     }
 
     private async Task RestoreAsync(MailAccount account, AccountCredentials? previous)

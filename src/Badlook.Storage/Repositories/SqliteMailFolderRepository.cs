@@ -150,6 +150,34 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task UpsertFromServerAsync(MailFolder folder, Core.Accounts.MailAccount account, CancellationToken cancellationToken = default)
+    {
+        if (folder.AccountId != account.Id)
+            throw new ArgumentException("The folder belongs to another account.", nameof(folder));
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        // Checked in the same statement, so a sync still talking to an account's old mailbox can't add to the new one
+        command.CommandText = """
+            INSERT INTO folders (id, account_id, name, full_name, role, server_role, role_source)
+            SELECT $id, $account_id, $name, $full_name, $role, $server_role, $role_source
+            WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $account_id AND mailbox_id = $mailbox_id)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                full_name = excluded.full_name,
+                role = excluded.role,
+                server_role = excluded.server_role,
+                role_source = excluded.role_source,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE folders.account_id = excluded.account_id;
+            """;
+
+        AddFolderParameters(command, folder);
+        AddParameter(command, "$mailbox_id", ToSqliteId(account.MailboxId));
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            throw new MailboxChangedException();
+    }
+
     public async Task<MailFolderSyncState?> GetSyncStateAsync(
         Guid folderId,
         CancellationToken cancellationToken = default)

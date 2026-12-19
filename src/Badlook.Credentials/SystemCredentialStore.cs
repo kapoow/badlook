@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Badlook.Core.Accounts;
 
 namespace Badlook.Credentials;
@@ -6,6 +8,9 @@ namespace Badlook.Credentials;
 /// Account passwords in the operating system's credential store: Windows Credential Manager,
 /// or the Secret Service keyring on Linux. Passwords are read once and kept in memory while the
 /// app runs, so a keyring unlock prompt shows at most once.
+/// A login is stored for an address and its servers together, so new settings get a new entry and
+/// a password can't be paired with servers it wasn't saved for. Entries from before that, under
+/// the bare address, are still read until the account's settings change.
 /// </summary>
 public sealed class SystemCredentialStore : ICredentialStore
 {
@@ -38,7 +43,7 @@ public sealed class SystemCredentialStore : ICredentialStore
             if (_cache.TryGetValue(key, out var cached))
                 return cached;
 
-            var credentials = _backend.Read(key);
+            var credentials = _backend.Read(key) ?? _backend.Read(LegacyKey(account));
             _cache[key] = credentials;
             return credentials;
         }, cancellationToken);
@@ -61,12 +66,25 @@ public sealed class SystemCredentialStore : ICredentialStore
         return WithLockAsync(() =>
         {
             _backend.Delete(key);
+            _backend.Delete(LegacyKey(account));
+            // Other settings of the address may have been read from the removed bare-address entry
+            foreach (var cached in _cache.Keys.Where(cached => cached.StartsWith(LegacyKey(account) + "#", StringComparison.Ordinal)).ToList())
+                _cache.Remove(cached);
             _cache[key] = null;
             return null;
         }, cancellationToken);
     }
 
-    private static string Key(MailAccount account) => account.EmailAddress.NormalizedAddress;
+    internal static string Key(MailAccount account)
+    {
+        var servers = string.Join('|',
+            account.ImapHost.Trim().ToLowerInvariant(), account.ImapPort, account.ImapUseSsl,
+            account.SmtpHost.Trim().ToLowerInvariant(), account.SmtpPort, account.SmtpUseSsl);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(servers)));
+        return $"{LegacyKey(account)}#{hash[..16]}";
+    }
+
+    private static string LegacyKey(MailAccount account) => account.EmailAddress.NormalizedAddress;
 
     private async Task<AccountCredentials?> WithLockAsync(Func<AccountCredentials?> action, CancellationToken cancellationToken)
     {

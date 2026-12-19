@@ -2,7 +2,8 @@ namespace Badlook.Core.Accounts;
 
 /// <summary>
 /// Where account passwords are kept: the operating system's credential store, never the database.
-/// Credentials are keyed by the account's email address, so they survive a rebuilt database.
+/// Credentials are kept per email address and server settings: they survive a rebuilt database, and saving
+/// for new settings leaves those of the old ones in place until they are deleted.
 /// </summary>
 public interface ICredentialStore
 {

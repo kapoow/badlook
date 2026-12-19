@@ -401,7 +401,7 @@ internal sealed class FakeCredentialStore(bool everyAccountHasPassword = true) :
     public Task<AccountCredentials?> GetAsync(MailAccount account, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
-        return Task.FromResult(Saved.TryGetValue(account.EmailAddress.NormalizedAddress, out var saved)
+        return Task.FromResult(Saved.TryGetValue(Key(account), out var saved)
             ? saved
             : everyAccountHasPassword ? new AccountCredentials("user", "password") : null);
     }
@@ -409,16 +409,20 @@ internal sealed class FakeCredentialStore(bool everyAccountHasPassword = true) :
     public Task SaveAsync(MailAccount account, AccountCredentials credentials, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
-        Saved[account.EmailAddress.NormalizedAddress] = credentials;
+        Saved[Key(account)] = credentials;
         return Task.CompletedTask;
     }
 
     public Task DeleteAsync(MailAccount account, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
-        Saved.Remove(account.EmailAddress.NormalizedAddress);
+        Saved.Remove(Key(account));
         return Task.CompletedTask;
     }
+
+    /// <summary>Like the real store: one entry per address and servers.</summary>
+    public static string Key(MailAccount account) =>
+        $"{account.EmailAddress.NormalizedAddress}#{account.ImapHost.ToLowerInvariant()}:{account.ImapPort}:{account.ImapUseSsl}|{account.SmtpHost.ToLowerInvariant()}:{account.SmtpPort}:{account.SmtpUseSsl}";
 
     private void ThrowIfUnavailable()
     {

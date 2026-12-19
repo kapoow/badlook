@@ -134,6 +134,8 @@ public sealed class AccountEditorViewModel : ViewModelBase
             {
                 _username = value.Trim();
                 OnPropertyChanged(nameof(Username));
+                OnPropertyChanged(nameof(MailboxChangeNotice));
+                OnPropertyChanged(nameof(HasMailboxChangeNotice));
             }
 
             // Gmail addresses get the Gmail settings; a custom domain keeps the chosen provider
@@ -188,6 +190,31 @@ public sealed class AccountEditorViewModel : ViewModelBase
     }
 
     public string? ProviderNote => SelectedProvider.Preset?.Note;
+
+    /// <summary>
+    /// Set when the edit may point the account at another mailbox: another incoming server, or another
+    /// login saved with a new password (see <see cref="AccountSetupService.SaveAsync"/>).
+    /// </summary>
+    public string? MailboxChangeNotice
+    {
+        get
+        {
+            if (_existing == null)
+                return null;
+
+            var username = string.IsNullOrWhiteSpace(Username) ? EmailAddress.Trim() : Username.Trim();
+            var serverChanged = !string.Equals(_existing.ImapHost.Trim(), ImapHost.Trim(), StringComparison.OrdinalIgnoreCase);
+            var loginChanged = _storedCredentials is { } stored
+                ? !string.Equals(stored.Username.Trim(), username, StringComparison.OrdinalIgnoreCase)
+                : !string.IsNullOrEmpty(Password);
+            return serverChanged || loginChanged
+                ? "This may be another mailbox. Saving removes the mail downloaded for the current one, and changes "
+                  + "not yet on its server, from this computer. Drafts stay. The server itself is not changed."
+                : null;
+        }
+    }
+
+    public bool HasMailboxChangeNotice => MailboxChangeNotice != null;
 
     public bool HasProviderNote => ProviderNote != null;
 
@@ -348,6 +375,9 @@ public sealed class AccountEditorViewModel : ViewModelBase
             {
                 Username = _storedCredentials.Username;
             }
+
+            OnPropertyChanged(nameof(MailboxChangeNotice));
+            OnPropertyChanged(nameof(HasMailboxChangeNotice));
         }
         catch (CredentialStoreUnavailableException ex)
         {
@@ -378,11 +408,15 @@ public sealed class AccountEditorViewModel : ViewModelBase
                 }
             }
 
-            // Only a newly typed password is saved; otherwise the stored one stays
-            var newCredentials = string.IsNullOrEmpty(Password) ? null : credentials;
-            await Task.Run(() => _service.SaveAsync(account, newCredentials));
+            // A newly typed password, or the stored one under a new username, is saved as tested;
+            // otherwise the stored login stays
+            var newCredentials = !string.IsNullOrEmpty(Password) || credentials?.Username != _storedCredentials?.Username
+                ? credentials
+                : null;
+            var otherMailbox = await Task.Run(() => _service.SaveAsync(account, newCredentials));
 
-            if (_folderRoles is { } folderRoles)
+            // The role choices were for the old mailbox's folders, which are gone
+            if (_folderRoles is { } folderRoles && !otherMailbox)
             {
                 foreach (var row in FolderRoleRows.Where(row => row.IsChanged))
                 {
@@ -536,6 +570,8 @@ public sealed class AccountEditorViewModel : ViewModelBase
         if (!SetProperty(ref field, value, propertyName))
             return false;
 
+        OnPropertyChanged(nameof(MailboxChangeNotice));
+        OnPropertyChanged(nameof(HasMailboxChangeNotice));
         if (_offerSaveAnyway)
         {
             _offerSaveAnyway = false;

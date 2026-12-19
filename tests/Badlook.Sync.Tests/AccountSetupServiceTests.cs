@@ -31,6 +31,81 @@ public sealed class AccountSetupServiceTests
     }
 
     [Fact]
+    public async Task AnotherMailbox_DropsTheOldOnesMailAndQueuesButKeepsDrafts()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var account = Account("me@example.com");
+        await service.SaveAsync(account, Password());
+        _server.ExtraFolders.Add(new RemoteMailFolder("Trash", "INBOX.Trash", MailFolderRole.Trash));
+        _server.Inbox.Add(42);
+        await SyncAsync();
+        var old = (await _database.Accounts.GetByIdAsync(account.Id))!;
+        var inbox = (await _database.Folders.GetByRoleAsync(account.Id, MailFolderRole.Inbox))!;
+        var message = (await _database.Messages.GetByImapUidAsync(account.Id, inbox.Id, 42))!;
+        var moves = new MailMoveService(_database.Accounts, _database.Folders, _database.Messages, _database.PendingMoves, _server, _credentials);
+        await moves.MoveToTrashAsync(MessageLocation.From(message));
+        var kept = Draft(account.Id) with { Revision = 2, UploadedRevision = 2, UploadedFolderId = inbox.Id };
+        var discarded = Draft(account.Id) with { IsDeleted = true, IsOpen = false, UploadedFolderId = inbox.Id };
+        await _database.Drafts.AddAsync(kept);
+        await _database.Drafts.AddAsync(discarded);
+
+        var other = account with { ImapHost = "imap.other.example" };
+        Assert.True(await service.SaveAsync(other, Password()));
+
+        var saved = (await _database.Accounts.GetByIdAsync(account.Id))!;
+        Assert.Equal("imap.other.example", saved.ImapHost);
+        Assert.NotEqual(old.MailboxId, saved.MailboxId);
+        Assert.Empty(await _database.Folders.ListByAccountAsync(account.Id));
+        Assert.Null(await _database.Messages.GetByIdAsync(message.Id));
+        Assert.Null(await _database.PendingMoves.GetAsync(message.Id));
+        Assert.Null(await _database.Drafts.GetAsync(discarded.Id));
+        var draft = (await _database.Drafts.GetAsync(kept.Id))!;
+        Assert.Equal((account.Id, (Guid?)null, 0, true), (draft.AccountId, draft.UploadedFolderId, draft.UploadedRevision, draft.NeedsUpload));
+        Assert.Equal([FakeCredentialStore.Key(other)], _credentials.Saved.Keys);
+
+        // A sync that still works with the old settings can't fill the new mailbox's cache
+        var flags = new MailFlagService(_database.Accounts, _database.Folders, _database.Messages, _database.PendingFlagChanges, _server, new FakeCredentialStore());
+        var stale = new MailSyncService(_database.Accounts, _database.Folders, _database.Messages, _server, new FakeCredentialStore(), flags);
+        await Assert.ThrowsAsync<MailboxChangedException>(() => stale.SyncAccountAsync(old));
+        await Assert.ThrowsAsync<MailboxChangedException>(() => _database.Folders.UpsertFromServerAsync(inbox, old));
+        Assert.Empty(await _database.Folders.ListByAccountAsync(account.Id));
+
+        // The same UID in the new mailbox is left alone
+        await SyncAsync();
+        Assert.Empty(_server.Moved);
+        Assert.Empty(_server.DeletedForGood);
+        Assert.NotNull(await _database.Folders.GetByRoleAsync(account.Id, MailFolderRole.Inbox));
+    }
+
+    [Fact]
+    public async Task SameMailbox_KeepsMailAndQueues_UntilTheUsernameChanges()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var account = Account("me@example.com");
+        await service.SaveAsync(account, Password());
+        _server.Inbox.Add(42);
+        await SyncAsync();
+        var inbox = (await _database.Folders.GetByRoleAsync(account.Id, MailFolderRole.Inbox))!;
+        var message = (await _database.Messages.GetByImapUidAsync(account.Id, inbox.Id, 42))!;
+        await _database.PendingFlagChanges.QueueAsync(message, MessageFlagKind.Seen, true);
+
+        var edited = account with { DisplayName = "Renamed", ImapPort = 143, ImapUseSsl = false, SmtpHost = "smtp.other.example" };
+        Assert.False(await service.SaveAsync(edited, Password()));
+        Assert.False(await service.SaveAsync(edited with { EmailAddress = new EmailAddress("new@example.com") }, null));
+        Assert.NotNull(await _database.Messages.GetByIdAsync(message.Id));
+        Assert.Single(await _database.PendingFlagChanges.ListByAccountAsync(account.Id));
+
+        // The same password with another username may well be another mailbox
+        var renamed = edited with { EmailAddress = new EmailAddress("new@example.com") };
+        Assert.True(await service.SaveAsync(renamed, Password() with { Username = "someone-else" }));
+        Assert.Equal("someone-else", (await _credentials.GetAsync(renamed))!.Username);
+        Assert.Null(await _database.Messages.GetByIdAsync(message.Id));
+        Assert.Empty(await _database.PendingFlagChanges.ListByAccountAsync(account.Id));
+    }
+
+    [Fact]
     public async Task UnexpectedServerTextDoesNotReachConnectionStatus()
     {
         await InitializeAsync();
@@ -145,6 +220,7 @@ public sealed class AccountSetupServiceTests
         public Task<IReadOnlyList<MailAccount>> ListAsync(CancellationToken token = default) => inner.ListAsync(token);
         public Task UpsertAsync(MailAccount account, CancellationToken token = default) => throw new IOException();
         public Task DeleteAsync(Guid id, CancellationToken token = default) => throw new IOException();
+        public Task<MailAccount> ReplaceMailboxAsync(MailAccount account, CancellationToken token = default) => throw new IOException();
     }
 
     [Fact]
@@ -184,7 +260,7 @@ public sealed class AccountSetupServiceTests
         Assert.Equal(3, accounts.Count);
         Assert.Equal(existing.DisplayName, accounts.Single(account => account.Id == existing.Id).DisplayName);
         Assert.Equal("set in the app", (await _credentials.GetAsync(existing))!.Password);
-        Assert.Equal("new", _credentials.Saved["new@example.com"].Password);
+        Assert.Equal("new", _credentials.Saved[FakeCredentialStore.Key(Account("new@example.com"))].Password);
     }
 
     [Fact]
@@ -215,6 +291,17 @@ public sealed class AccountSetupServiceTests
     }
 
     private AccountSetupService CreateService() => new(_database.Accounts, _credentials, _server, _sender);
+
+    private Task<MailSyncResult> SyncAsync()
+    {
+        var flags = new MailFlagService(_database.Accounts, _database.Folders, _database.Messages, _database.PendingFlagChanges, _server, _credentials);
+        return new MailSyncService(_database.Accounts, _database.Folders, _database.Messages, _server, _credentials, flags).SyncAllAccountsAsync();
+    }
+
+    private static Draft Draft(Guid accountId) =>
+        new(Guid.NewGuid(), accountId, "a@example.test", "", "", "Kept", "Body", null, [], null,
+            IsOpen: true, Revision: 1, UploadedRevision: 0, UploadedFolderId: null, ReplacesFolderId: null,
+            ReplacesUid: null, IsDeleted: false, UpdatedAt: DateTimeOffset.UtcNow);
 
     private static MailAccount Account(string address) =>
         new(Guid.NewGuid(), "Me", new EmailAddress(address), "imap.example.com", 993, true, "smtp.example.com", 465, true);

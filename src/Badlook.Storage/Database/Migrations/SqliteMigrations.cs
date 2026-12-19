@@ -40,6 +40,10 @@ public static class SqliteMigrations
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             """),
+        // Cached data belongs to one mailbox. Pointing an account at another one issues a new id.
+        new(15, "Mailbox identity", """
+            ALTER TABLE accounts ADD COLUMN mailbox_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+            """),
     ];
 
     public static int LatestVersion => All[^1].Version;
