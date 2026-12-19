@@ -164,7 +164,8 @@ public sealed class MailDraftService
     /// </summary>
     private async Task<bool> ServerCopyHoldsAllAsync(Draft draft, CancellationToken cancellationToken)
     {
-        if (draft.NeedsUpload || draft.UploadedFolderId is not { } folderId || draft.Subject != draft.Subject.Trim())
+        if (draft.NeedsUpload || draft.UploadedFolderId is not { } folderId || draft.Subject != draft.Subject.Trim()
+            || draft.SendMessageId != null)
             return false;
 
         foreach (var field in new[] { draft.To, draft.Cc, draft.Bcc })
@@ -186,6 +187,13 @@ public sealed class MailDraftService
         return stored.Select(attachment => (attachment.FileName, attachment.Size))
             .SequenceEqual(local.Select(attachment => (attachment.FileName, attachment.Size)));
     }
+
+    /// <summary>
+    /// Records that the draft is about to be sent under <paramref name="messageId"/>, so it shows as possibly
+    /// sent if Badlook stops before the outcome is known; null once it is known not to have been sent.
+    /// </summary>
+    public Task RecordSendAttemptAsync(Guid id, string? messageId, CancellationToken cancellationToken = default) =>
+        _draftRepository.SetSendAttemptAsync(id, messageId, cancellationToken);
 
     /// <summary>
     /// Deletes the draft (discarded, or sent). Its server copy is removed by <see cref="TryPushAsync"/> or the next sync.

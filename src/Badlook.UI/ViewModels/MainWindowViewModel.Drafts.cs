@@ -265,7 +265,15 @@ public partial class MainWindowViewModel
             draft.SourceKey,
             draft.Id,
             isStored: true,
-            minimized);
+            minimized,
+            draft.SendMessageId == null ? null : "This message may already have been sent. Check Sent before sending it again.");
+
+        // Sending again asks first, and goes out under the same Message-Id
+        if (draft.SendMessageId != null && Composers.FirstOrDefault(composer => composer.DraftId == draft.Id) is { } composer)
+        {
+            composer.SubmissionUncertain = true;
+            composer.SendMessageId = draft.SendMessageId;
+        }
     }
 
     /// <summary>

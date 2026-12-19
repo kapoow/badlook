@@ -44,6 +44,8 @@ public static class SqliteMigrations
         new(15, "Mailbox identity", """
             ALTER TABLE accounts ADD COLUMN mailbox_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
             """),
+        // The Message-Id a draft was being sent under, until the outcome is known
+        new(16, "Draft send attempts", "ALTER TABLE drafts ADD COLUMN send_message_id TEXT NULL;"),
     ];
 
     public static int LatestVersion => All[^1].Version;

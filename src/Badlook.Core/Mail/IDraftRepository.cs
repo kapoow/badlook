@@ -37,6 +37,11 @@ public interface IDraftRepository
     /// </summary>
     Task MarkUploadedAsync(Guid id, int revision, Guid folderId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Records that the draft is being sent under <paramref name="messageId"/>, or (null) that it wasn't sent.
+    /// </summary>
+    Task SetSendAttemptAsync(Guid id, string? messageId, CancellationToken cancellationToken = default);
+
     Task MarkDeletedAsync(Guid id, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(Guid id, CancellationToken cancellationToken = default);

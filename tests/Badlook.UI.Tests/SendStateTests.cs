@@ -1,0 +1,173 @@
+using Avalonia.Media;
+using Badlook.Core.Accounts;
+using Badlook.Core.Mail;
+using Badlook.Storage.Database;
+using Badlook.Sync;
+using Badlook.UI.ViewModels;
+
+namespace Badlook.UI.Tests;
+
+// What a send leaves behind: in the store, after a restart, and in the composer
+public sealed class SendStateTests
+{
+    private static readonly MailAccount Account =
+        new(Guid.NewGuid(), "Me", new EmailAddress("me@example.com"), "imap.example.com", 993, true, "smtp.example.com", 465, true);
+
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"badlook-send-{Guid.NewGuid():N}.sqlite");
+    private readonly FakeSender _sender = new();
+
+    [Fact]
+    public async Task UncertainSend_IsStillMarkedAfterARestartAndGoesOutUnderTheSameId()
+    {
+        var (_, owner) = await OpenAsync();
+        var draft = AddComposer(owner, "Plans");
+        _sender.OnSend = _ => throw new SubmissionUncertainException(new IOException());
+
+        await owner.SendDraftAsync(draft);
+        Assert.NotNull(draft.SendMessageId);
+
+        // Started again: the draft comes back saying it may have gone out, and asks before sending again
+        var (_, restarted) = await OpenAsync();
+        var restored = Assert.Single(restarted.Composers);
+        Assert.Contains("may already have been sent", restored.Error);
+        _sender.OnSend = null;
+        await restarted.SendDraftAsync(restored);
+        Assert.True(restored.IsConfirming);
+        Assert.Single(_sender.Sent);
+
+        await restarted.SendDraftAsync(restored, confirmedRetry: true);
+        Assert.Equal(2, _sender.Sent.Count);
+        Assert.Equal(_sender.Sent[0].MessageId, _sender.Sent[1].MessageId);
+        Assert.Empty(restarted.Composers);
+    }
+
+    [Fact]
+    public async Task AcceptedSend_IsDoneForInTheStoreBeforeTheSentCopy()
+    {
+        var (db, owner) = await OpenAsync();
+        var draft = AddComposer(owner, "Plans");
+        Draft? storedWhenSent = null;
+        _sender.AfterSend = async () => storedWhenSent = await db.Drafts.GetAsync(draft.DraftId);
+
+        await owner.SendDraftAsync(draft);
+
+        // Saved before it went out, not yet marked sent while the server had it
+        Assert.Equal("Plans", storedWhenSent!.Subject);
+        Assert.False(storedWhenSent.IsDeleted);
+        Assert.Empty(await db.Drafts.ListOpenAsync());
+        var (_, restarted) = await OpenAsync();
+        Assert.Empty(restarted.Composers);
+    }
+
+    [Fact]
+    public async Task EditsMadeWhileSending_EndUpInANewDraft()
+    {
+        var (_, owner) = await OpenAsync();
+        var draft = AddComposer(owner, "Plans");
+        _sender.OnSend = _ =>
+        {
+            draft.Subject = "Plans, part two";
+            return Task.CompletedTask;
+        };
+
+        await owner.SendDraftAsync(draft);
+
+        Assert.Equal("Plans", Assert.Single(_sender.Sent).Subject);
+        var kept = Assert.Single(owner.Composers);
+        Assert.NotEqual(draft.DraftId, kept.DraftId);
+        Assert.Equal("Plans, part two", kept.Subject);
+        Assert.True(kept.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task FailedSend_ClearsTheAttemptAndSavesEditsMadeMeanwhile()
+    {
+        var (db, owner) = await OpenAsync();
+        var draft = AddComposer(owner, "Plans");
+        _sender.OnSend = _ =>
+        {
+            draft.Subject = "Plans, fixed";
+            throw new IOException("rejected");
+        };
+
+        await owner.SendDraftAsync(draft);
+
+        Assert.Null(draft.SendMessageId);
+        Assert.Null((await db.Drafts.GetAsync(draft.DraftId))!.SendMessageId);
+        await WaitUntilAsync(async () => (await db.Drafts.GetAsync(draft.DraftId))!.Subject == "Plans, fixed");
+    }
+
+    private async Task<(LocalMailDatabase, MainWindowViewModel)> OpenAsync()
+    {
+        var db = new LocalMailDatabase(_path);
+        await db.InitializeAsync();
+        if (await db.Accounts.GetByIdAsync(Account.Id) == null)
+            await db.Accounts.UpsertAsync(Account);
+
+        var credentials = new FakeCredentials();
+        var drafts = new MailDraftService(db.Accounts, db.Folders, db.Messages, db.Drafts, null!, credentials);
+        var send = new MailSendService(db.Accounts, db.Folders, _sender, null!, credentials);
+        var owner = new MainWindowViewModel();
+        owner.ApplyLoadedData(MainWindowData.CreateDesignData() with
+        {
+            AccountRepository = db.Accounts,
+            FolderRepository = db.Folders,
+            MessageRepository = db.Messages,
+            SendService = send,
+            DraftService = drafts,
+            Folders = [],
+            Messages = [],
+            SyncOnStartup = false,
+        });
+        await WaitUntilAsync(() => Task.FromResult(!owner.IsLoading));
+        return (db, owner);
+    }
+
+    private static ComposerViewModel AddComposer(MainWindowViewModel owner, string subject)
+    {
+        var from = new AccountOption(Account.Id, "Me <me@example.com>", Brushes.Transparent);
+        var draft = new ComposerViewModel(owner, Guid.NewGuid(), false, "New", ComposeDraft.Empty, "", [], [from], from, null);
+        owner.Composers.Add(draft);
+        draft.To = "friend@example.com";
+        draft.Subject = subject;
+        return draft;
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        for (var i = 0; i < 200 && !await condition(); i++)
+            await Task.Delay(25);
+        Assert.True(await condition());
+    }
+
+    private sealed class FakeSender : IMailSender
+    {
+        public List<OutgoingMailMessage> Sent { get; } = [];
+        public Func<OutgoingMailMessage, Task>? OnSend { get; set; }
+        public Func<Task>? AfterSend { get; set; }
+
+        public async Task<byte[]> SendAsync(MailAccount account, AccountCredentials credentials, OutgoingMailMessage message, CancellationToken cancellationToken = default)
+        {
+            Sent.Add(message);
+            if (OnSend != null)
+                await OnSend(message);
+            if (AfterSend != null)
+                await AfterSend();
+            return "raw"u8.ToArray();
+        }
+
+        public Task VerifyAsync(MailAccount account, AccountCredentials credentials, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class FakeCredentials : ICredentialStore
+    {
+        public Task<AccountCredentials?> GetAsync(MailAccount account, CancellationToken cancellationToken = default) =>
+            Task.FromResult<AccountCredentials?>(new AccountCredentials("me", "password"));
+
+        public Task SaveAsync(MailAccount account, AccountCredentials credentials, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task DeleteAsync(MailAccount account, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+}

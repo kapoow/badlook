@@ -267,6 +267,17 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
             cancellationToken);
     }
 
+    public async Task SetSendAttemptAsync(Guid id, string? messageId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE drafts SET send_message_id = $message_id WHERE id = $id AND is_deleted = 0;";
+        AddParameter(command, "$id", ToSqliteId(id));
+        AddParameter(command, "$message_id", messageId);
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1 && messageId != null)
+            throw new InvalidOperationException("The draft is gone.");
+    }
+
     public Task MarkDeletedAsync(Guid id, CancellationToken cancellationToken = default)
     {
         return ExecuteAsync("UPDATE drafts SET is_deleted = 1, is_open = 0 WHERE id = $id;", id, null, cancellationToken);
@@ -322,7 +333,8 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
                 GetBoolean(reader, "is_deleted"),
                 DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("updated_at")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                 GetNullableString(reader, "body_html"),
-                checked((uint)reader.GetInt64(reader.GetOrdinal("replaces_uid_validity")))));
+                checked((uint)reader.GetInt64(reader.GetOrdinal("replaces_uid_validity"))),
+                GetNullableString(reader, "send_message_id")));
         }
 
         return drafts;
@@ -343,7 +355,7 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
         SELECT
             id, account_id, to_text, cc_text, bcc_text, subject, body, body_html, in_reply_to, references_header,
             source_key, is_open, revision, uploaded_revision, uploaded_folder_id, replaces_folder_id,
-            replaces_uid, replaces_uid_validity, is_deleted, updated_at
+            replaces_uid, replaces_uid_validity, is_deleted, updated_at, send_message_id
         FROM drafts
         """;
 }

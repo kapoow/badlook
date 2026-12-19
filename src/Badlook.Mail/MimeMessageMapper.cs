@@ -111,7 +111,8 @@ internal static class MimeMessageMapper
         mimeMessage.Bcc.AddRange(message.Bcc.Select(ToMailboxAddress));
         mimeMessage.Subject = message.Subject;
         mimeMessage.Date = DateTimeOffset.Now;
-        mimeMessage.MessageId = MimeUtils.GenerateMessageId(message.From.Address[(message.From.Address.IndexOf('@') + 1)..]);
+        mimeMessage.MessageId = message.MessageId
+                                ?? MimeUtils.GenerateMessageId(message.From.Address[(message.From.Address.IndexOf('@') + 1)..]);
 
         if (!string.IsNullOrWhiteSpace(message.InReplyTo))
         {

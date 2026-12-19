@@ -307,6 +307,18 @@ public sealed class ComposerViewModel : ViewModelBase
 
     internal bool SubmissionUncertain { get; set; }
 
+    /// <summary>The Message-Id of an attempt to send this draft whose outcome is unknown; reused when sent again.</summary>
+    internal string? SendMessageId { get; set; }
+
+    /// <summary>
+    /// Counts the content as an unsaved edit, e.g. for a new draft made from another one's content.
+    /// </summary>
+    internal void MarkEdited()
+    {
+        _changeVersion++;
+        _owner.ScheduleDraftSave(this);
+    }
+
     internal void ConfirmResend() => ShowConfirm(ConfirmKind.Resend);
 
     public string ConfirmText => _confirming == ConfirmKind.Resend

@@ -34,9 +34,12 @@ public sealed class MailSendService
     /// Sends the message. Throws if sending fails. Failing to save the Sent copy afterwards
     /// is reported through the result instead, since the message has already gone out.
     /// </summary>
+    /// <param name="accepted">Runs as soon as the outgoing server has accepted the message, before the Sent
+    /// copy is saved, e.g. to record that the draft was sent. Its failure is logged, not thrown.</param>
     public async Task<MailSendResult> SendAsync(
         Guid accountId,
         OutgoingMailMessage message,
+        Func<Task>? accepted = null,
         CancellationToken cancellationToken = default)
     {
         var account = await _accountRepository.GetByIdAsync(accountId, cancellationToken)
@@ -46,6 +49,17 @@ public sealed class MailSendService
                           ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
 
         var rawMessage = await _sender.SendAsync(account, credentials, message, cancellationToken);
+        if (accepted != null)
+        {
+            try
+            {
+                await accepted();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Could not record the sent message: {ex.GetType().Name}");
+            }
+        }
 
         // TODO: Servers like Gmail save sent mail themselves; this needs a per-account
         // setting once such accounts are supported, or the Sent folder gets duplicates.

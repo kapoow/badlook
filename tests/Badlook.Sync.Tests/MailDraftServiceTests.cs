@@ -136,6 +136,25 @@ public sealed class MailDraftServiceTests
     }
 
     [Fact]
+    public async Task SendAttempt_IsStoredUntilKnownAndKeepsTheDraftLocal()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+        Assert.True(await service.TryPushAsync(id));
+
+        // Sending began and its outcome is unknown: the draft stays here, marked, even when closed
+        await service.RecordSendAttemptAsync(id, "attempt@example.com");
+        await service.CloseAsync(id);
+        Assert.Equal("attempt@example.com", (await service.ReopenAsync(id))!.Draft.SendMessageId);
+
+        // Known not to have gone out
+        await service.RecordSendAttemptAsync(id, null);
+        Assert.Null((await _database.Drafts.GetAsync(id))!.SendMessageId);
+    }
+
+    [Fact]
     public async Task Discard_RemovesTheServerCopyToo()
     {
         await InitializeAsync();

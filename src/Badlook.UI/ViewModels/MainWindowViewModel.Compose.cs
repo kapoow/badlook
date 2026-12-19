@@ -369,6 +369,24 @@ public partial class MainWindowViewModel
         // The account's address is stored without a name; the name lives on the account
         var from = new EmailAddress(account.EmailAddress.Address, account.DisplayName);
 
+        // What goes out is stored first, with the Message-Id it goes out under, so a draft whose
+        // sending had no known outcome comes back marked as possibly sent, even after a restart
+        var drafts = _draftService;
+        if (drafts != null && !await SaveLocallyAsync(draft))
+        {
+            draft.Error = "Could not save the draft before sending. Check local storage and try again.";
+            return;
+        }
+
+        var sentVersion = draft.ChangeVersion;
+        var messageId = draft.SendMessageId ?? $"{Guid.NewGuid():N}@{account.EmailAddress.Address[(account.EmailAddress.Address.IndexOf('@') + 1)..]}";
+        if (drafts != null && !await RunDraftStoreAsync(() => Task.Run(() => drafts.RecordSendAttemptAsync(draft.DraftId, messageId))))
+        {
+            draft.Error = "Could not save the draft before sending. Check local storage and try again.";
+            return;
+        }
+        draft.SendMessageId = messageId;
+
         var message = new OutgoingMailMessage(
             from,
             to,
@@ -379,7 +397,8 @@ public partial class MainWindowViewModel
             draft.InReplyTo,
             draft.References,
             draft.Attachments.Select(attachment => attachment.Data).ToList(),
-            draft.BodyHtml);
+            draft.BodyHtml,
+            messageId);
 
         draft.Error = null;
         StatusText = "Sending...";
@@ -387,13 +406,16 @@ public partial class MainWindowViewModel
         MailSendResult result;
         try
         {
-            result = await Task.Run(() => _sendService!.SendAsync(account.Id, message));
+            // Once the server has it, the draft is done for, before the Sent copy is even tried
+            result = await Task.Run(() => _sendService!.SendAsync(account.Id, message,
+                accepted: drafts == null ? null : () => RunDraftStoreAsync(() => drafts.DiscardAsync(draft.DraftId))));
         }
         catch (SubmissionUncertainException ex)
         {
             draft.SubmissionUncertain = true;
             draft.Error = ex.Message;
             StatusText = "Sending status unknown";
+            SaveEditsMadeWhileSending(draft);
             return;
         }
         catch (Exception ex)
@@ -401,6 +423,10 @@ public partial class MainWindowViewModel
             Console.WriteLine($"Send error: {ex.GetType().Name}");
             draft.Error = "Sending failed. Check your account and connection.";
             StatusText = "Sending failed";
+            draft.SendMessageId = null;
+            if (drafts != null)
+                await RunDraftStoreAsync(() => Task.Run(() => drafts.RecordSendAttemptAsync(draft.DraftId, null)));
+            SaveEditsMadeWhileSending(draft);
             return;
         }
 
@@ -411,6 +437,24 @@ public partial class MainWindowViewModel
             ? "Message sent"
             : "Message sent, but a copy could not be saved to Sent";
 
+        // Typing went on while it was sending: that goes into a new draft rather than away
+        if (draft.ChangeVersion != sentVersion)
+        {
+            var edited = draft.GetContent();
+            var newId = Guid.NewGuid();
+            await OpenComposerAsync(
+                "New message",
+                new ComposeDraft(edited.To, edited.Cc, edited.Subject, edited.Body, edited.InReplyTo, edited.References, edited.BodyHtml),
+                edited.Bcc,
+                edited.Attachments ?? [],
+                edited.AccountId,
+                sourceKey: null,
+                newId,
+                isStored: false);
+            Composers.FirstOrDefault(composer => composer.DraftId == newId)?.MarkEdited();
+            StatusText += ". Changes made while it was sending are in a new draft.";
+        }
+
         // Pull the Sent copy into the local store, keeping the send result visible afterwards
         // The worker waits for a sync already in progress, then runs a fresh one
         if (_syncWorker != null)
@@ -418,6 +462,15 @@ public partial class MainWindowViewModel
             _statusAfterNextSync = StatusText;
             await _syncWorker.SyncNowAsync();
         }
+    }
+
+    /// <summary>
+    /// An autosave that came up during sending was skipped; save what was typed now that it is over.
+    /// </summary>
+    private void SaveEditsMadeWhileSending(ComposerViewModel draft)
+    {
+        if (draft.HasUnsavedChanges)
+            ScheduleDraftSave(draft);
     }
 
     private async Task<MailMessage?> LoadSelectedMessageAsync()

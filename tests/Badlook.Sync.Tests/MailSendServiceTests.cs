@@ -66,10 +66,46 @@ public sealed class MailSendServiceTests
     {
         await InitializeAsync(withSentFolder: true);
         _sender.Fail = true;
+        var accepted = false;
 
-        await Assert.ThrowsAsync<IOException>(() => CreateService().SendAsync(_account.Id, CreateMessage()));
+        await Assert.ThrowsAsync<IOException>(() => CreateService().SendAsync(_account.Id, CreateMessage(), () =>
+        {
+            accepted = true;
+            return Task.CompletedTask;
+        }));
 
         Assert.Empty(_server.AppendedMessages);
+        Assert.False(accepted);
+    }
+
+    [Fact]
+    public async Task Send_RecordsAcceptanceBeforeTheSentCopy_EvenIfThatFails()
+    {
+        await InitializeAsync(withSentFolder: true);
+        var appendedWhenAccepted = -1;
+        var result = await CreateService().SendAsync(_account.Id, CreateMessage(), () =>
+        {
+            appendedWhenAccepted = _server.AppendedMessages.Count;
+            return Task.CompletedTask;
+        });
+        Assert.True(result.SavedToSentFolder);
+        Assert.Equal(0, appendedWhenAccepted);
+
+        // A failing record doesn't turn a sent message into a failed one
+        _server.FailAppend = true;
+        result = await CreateService().SendAsync(_account.Id, CreateMessage(), () => throw new IOException());
+        Assert.False(result.SavedToSentFolder);
+        Assert.Equal(2, _sender.Sent.Count);
+    }
+
+    [Fact]
+    public void SendingAgain_KeepsTheMessageId()
+    {
+        var message = new OutgoingMailMessage(new EmailAddress("me@example.com"), [new EmailAddress("you@example.com")], [], [], "Hi", "Body");
+        Assert.Equal("fixed@example.com", Badlook.Mail.MimeMessageMapper.ToMimeMessage(message with { MessageId = "fixed@example.com" }).MessageId);
+        Assert.NotEqual(
+            Badlook.Mail.MimeMessageMapper.ToMimeMessage(message).MessageId,
+            Badlook.Mail.MimeMessageMapper.ToMimeMessage(message).MessageId);
     }
 
     private MailSendService CreateService()

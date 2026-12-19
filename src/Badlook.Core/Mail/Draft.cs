@@ -14,6 +14,8 @@ namespace Badlook.Core.Mail;
 /// <param name="IsDeleted">Sent or discarded; the row stays until the server copy is removed.</param>
 /// <param name="Body">The message as plain text; with <paramref name="BodyHtml"/>, the plain-text version of it.</param>
 /// <param name="BodyHtml">The message as the editor's HTML; null for drafts written before HTML compose.</param>
+/// <param name="SendMessageId">Set while the draft may have been sent under this Message-Id: sending began
+/// and its outcome is unknown. Sending it again reuses the id.</param>
 public sealed record Draft(
     Guid Id,
     Guid? AccountId,
@@ -34,7 +36,8 @@ public sealed record Draft(
     bool IsDeleted,
     DateTimeOffset UpdatedAt,
     string? BodyHtml = null,
-    uint ReplacesUidValidity = 0)
+    uint ReplacesUidValidity = 0,
+    string? SendMessageId = null)
 {
     /// <summary>
     /// Header that tags every server copy of a draft with its id, so older copies can be found and replaced.
