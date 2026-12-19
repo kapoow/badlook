@@ -685,6 +685,14 @@ public partial class MainWindowViewModel : ViewModelBase
             CanDownload: message.Download == MessageDownload.Deferred);
     }
 
+    /// <summary>
+    /// Why a closed draft is listed from this computer rather than from its server copy.
+    /// </summary>
+    private static string DraftState(Draft draft) =>
+        draft.SendMessageId != null ? "May already have been sent. "
+        : draft.NeedsUpload || draft.UploadedFolderId == null ? "Not saved to the server yet. "
+        : "Kept in full on this computer. ";
+
     private MessageListItemViewModel ToLocalDraftItem(Draft draft)
     {
         var localDate = draft.UpdatedAt.ToLocalTime();
@@ -696,7 +704,7 @@ public partial class MainWindowViewModel : ViewModelBase
             draft.Id,
             account?.DisplayName ?? "Draft",
             string.IsNullOrWhiteSpace(draft.Subject) ? "(No subject)" : draft.Subject,
-            "Not saved to the server yet. " + preview,
+            DraftState(draft) + preview,
             localDate.ToString("MMM d, HH:mm"),
             account?.EmailAddress.ToString() ?? string.Empty,
             localDate.ToString("F"),

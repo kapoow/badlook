@@ -106,14 +106,21 @@ public partial class MainWindowViewModel
         if (message == null)
             return;
 
-        // A draft that only exists on this computer is simply discarded
+        // A draft listed from this computer is discarded like from its composer
         if (message.IsLocalDraft)
         {
             if (_draftService is { } drafts && message.DraftId is { } draftId)
             {
-                await RunDraftStoreAsync(() => Task.Run(() => drafts.DiscardAsync(draftId)));
+                if (!await RunDraftStoreAsync(() => Task.Run(() => drafts.DiscardAsync(draftId))))
+                {
+                    StatusText = "Could not delete the draft. Check local storage and try again.";
+                    return;
+                }
+
                 RemoveFromList(message);
                 StatusText = "Draft deleted";
+                // A copy it may have on the server goes now rather than at the next sync
+                _ = PushDraftAsync(draftId, message.AccountId);
             }
 
             return;
