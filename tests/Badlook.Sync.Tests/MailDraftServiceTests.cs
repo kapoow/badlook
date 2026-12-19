@@ -162,9 +162,30 @@ public sealed class MailDraftServiceTests
         await service.SaveAsync(Content(id));
 
         await service.DiscardAsync(id);
+        Assert.Empty(await service.ListOpenAsync());
+        Assert.True(await service.TryPushAsync(id));
 
         Assert.Null(await _database.Drafts.GetAsync(id));
         Assert.Empty(_server.Drafts.Messages);
+    }
+
+    [Fact]
+    public async Task DiscardDuringTheFirstUpload_StillRemovesTheServerCopy()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+
+        // Discarded once the server has the copy, before the upload is recorded here
+        _server.AfterDraftAppend = () => service.DiscardAsync(id);
+        Assert.True(await service.TryPushAsync(id));
+        _server.AfterDraftAppend = null;
+        Assert.True((await _database.Drafts.GetAsync(id))!.IsDeleted);
+
+        Assert.True(await service.TryPushAsync(id));
+        Assert.Empty(_server.Drafts.Messages);
+        Assert.Null(await _database.Drafts.GetAsync(id));
     }
 
     [Fact]

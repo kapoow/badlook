@@ -189,6 +189,8 @@ public sealed class MailDraftService
 
     /// <summary>
     /// Deletes the draft (discarded, or sent). Its server copy is removed by <see cref="TryPushAsync"/> or the next sync.
+    /// A draft with an account is kept marked deleted until then even without a known copy: an upload may be
+    /// under way, and its copy is found by the draft's tag.
     /// </summary>
     public async Task DiscardAsync(Guid id, CancellationToken cancellationToken = default)
     {
@@ -196,7 +198,7 @@ public sealed class MailDraftService
         if (draft == null)
             return;
 
-        if (draft.HasServerCopy)
+        if (draft.HasServerCopy || draft.AccountId != null)
         {
             await _draftRepository.MarkDeletedAsync(id, cancellationToken);
         }
@@ -291,6 +293,14 @@ public sealed class MailDraftService
                 await RemoveFromServerAsync(replacedFolder, draft, draft.ReplacesUid, connections, cancellationToken);
             }
 
+            // Discarded before an upload was known to have finished: look for a copy by its tag
+            if (!draft.HasServerCopy && draft.AccountId is { } accountId
+                && await _folderRepository.GetByRoleAsync(accountId, MailFolderRole.Drafts, cancellationToken) is { } drafts
+                && await _folderRepository.GetSyncStateAsync(drafts.Id, cancellationToken) is { UidValidity: > 0 })
+            {
+                await RemoveFromServerAsync(drafts.Id, draft, null, connections, cancellationToken);
+            }
+
             await _draftRepository.DeleteAsync(draft.Id, cancellationToken);
             return true;
         }
@@ -325,7 +335,12 @@ public sealed class MailDraftService
             await RemoveFromServerAsync(otherFolder, draft, draft.ReplacesUid, connections, cancellationToken);
         }
 
+        // Text and attachments of one revision: a save in between bumps the revision, so read again then
         var attachments = await _draftRepository.ListAttachmentsAsync(draft.Id, cancellationToken);
+        var reread = await _draftRepository.GetAsync(draft.Id, cancellationToken);
+        if (reread == null || reread.Revision != draft.Revision || reread.AccountId != draft.AccountId || reread.IsDeleted)
+            return reread == null || await PushAsync(reread, connections, cancellationToken);
+
         var result = await connection.SaveDraftAsync(
             folder.FullName, validity,
             ToOutgoingMessage(draft, account, attachments),

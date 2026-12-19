@@ -19,6 +19,9 @@ internal sealed class FakeMailServer : IMailServerConnector
     /// Whether APPEND reports the new UID (UIDPLUS).
     /// </summary>
     public bool SupportsUidPlus { get; set; } = true;
+
+    /// <summary>Runs once a draft is stored, before its old copies go and the client hears back.</summary>
+    public Func<Task>? AfterDraftAppend { get; set; }
     public uint MoveTargetValidity { get; set; } = 1;
 
     /// <summary>
@@ -321,7 +324,7 @@ internal sealed class FakeMailServer : IMailServerConnector
             return Task.FromResult(folder);
         }
 
-        public Task<DraftSaveResult> SaveDraftAsync(
+        public async Task<DraftSaveResult> SaveDraftAsync(
             string folderFullName, uint expectedValidity,
             OutgoingMailMessage message,
             Guid draftId,
@@ -333,13 +336,15 @@ internal sealed class FakeMailServer : IMailServerConnector
                 throw new NotSupportedException("No targeted cleanup");
             var drafts = server.Drafts.Messages;
             var uid = server.Drafts.Add(draftId, message);
+            if (server.AfterDraftAppend is { } afterAppend)
+                await afterAppend();
             var removed = drafts.Values
                 .Where(draft => draft.Uid != uid && (draft.DraftId == draftId || draft.Uid == replacesUid))
                 .Select(draft => draft.Uid)
                 .ToList();
             removed.ForEach(old => drafts.Remove(old));
 
-            return Task.FromResult(new DraftSaveResult(server.SupportsUidPlus ? uid : null, removed));
+            return new DraftSaveResult(server.SupportsUidPlus ? uid : null, removed);
         }
 
         public Task<IReadOnlyList<uint>> DeleteDraftAsync(
