@@ -83,10 +83,19 @@ public sealed class MailAttachmentServiceTests
         var mirrored = Assert.Single(await _database.Messages.ListByFolderAsync(_account.Id, drafts.Id));
         Assert.Single(await _database.Attachments.ListByMessageAsync(mirrored.Id));
 
+        // That copy holds all of the draft, so closing leaves it only on the server
+        var closed = Guid.NewGuid();
+        await draftService.SaveAsync(new DraftContent(
+            closed, _account.Id, "friend@example.com", "", "", "Closed", "Body", null, [], null,
+            [Attachment("plan.txt", "", "draft")]));
+        Assert.True(await draftService.TryPushAsync(closed));
+        await draftService.CloseAsync(closed);
+        Assert.Null(await _database.Drafts.GetAsync(closed));
+
         // Continued on another computer: no local draft, so it comes from the server copy
         await draftService.DiscardAsync(id);
         await _database.Drafts.DeleteAsync(id);
-        var continued = await draftService.OpenFromMessageAsync(mirrored.Id);
+        var continued = (await draftService.OpenFromMessageAsync(mirrored.Id))?.Draft;
 
         var carried = Assert.Single(await draftService.ListAttachmentsAsync(continued!.Id));
         Assert.Equal("hello", Encoding.UTF8.GetString(carried.Content));

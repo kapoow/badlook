@@ -51,6 +51,12 @@ public sealed class MailAttachmentService
     }
 
     /// <summary>
+    /// The attachments stored for the message on this computer, without asking the server.
+    /// </summary>
+    public Task<IReadOnlyList<MailAttachment>> ListStoredAsync(Guid messageId, CancellationToken cancellationToken = default) =>
+        _attachmentRepository.ListByMessageAsync(messageId, cancellationToken);
+
+    /// <summary>
     /// The message's attachments with their content, e.g. to forward them.
     /// </summary>
     public async Task<IReadOnlyList<AttachmentData>> GetAttachmentDataAsync(Guid messageId, CancellationToken cancellationToken = default)

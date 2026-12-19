@@ -100,6 +100,42 @@ public sealed class MailDraftServiceTests
     }
 
     [Fact]
+    public async Task Close_KeepsTheLocalDraftWhenItsServerCopyLeavesSomethingOut()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+
+        // The server copy has only the valid addresses
+        var halfTyped = Guid.NewGuid();
+        await service.SaveAsync(Content(halfTyped, subject: "Plans", to: "friend@example.com, half-typ"));
+        Assert.True(await service.TryPushAsync(halfTyped));
+        await service.CloseAsync(halfTyped);
+        var kept = (await _database.Drafts.GetAsync(halfTyped))!;
+        Assert.Equal(("friend@example.com, half-typ", false), (kept.To, kept.IsOpen));
+
+        // Too large to fetch back: only a placeholder is stored here
+        var large = Guid.NewGuid();
+        await service.SaveAsync(Content(large));
+        Assert.True(await service.TryPushAsync(large));
+        var copy = (await _database.Messages.GetDraftCopyAsync(_draftsFolder.Id, large))!;
+        await _database.Messages.UpsertAsync(copy with { Download = MessageDownload.Deferred });
+        await service.CloseAsync(large);
+        Assert.NotNull(await _database.Drafts.GetAsync(large));
+
+        // Removed from the server by another program, and the removal already synced here
+        var removed = Guid.NewGuid();
+        await service.SaveAsync(Content(removed));
+        Assert.True(await service.TryPushAsync(removed));
+        await _database.Messages.DeleteAsync((await _database.Messages.GetDraftCopyAsync(_draftsFolder.Id, removed))!.Id);
+        await service.CloseAsync(removed);
+        Assert.NotNull(await _database.Drafts.GetAsync(removed));
+
+        // All three can still be found and opened from the Drafts folder
+        Assert.Equal(3, (await service.ListLocalOnlyAsync(_account.Id)).Count);
+        Assert.Equal("friend@example.com, half-typ", (await service.ReopenAsync(halfTyped))!.Draft.To);
+    }
+
+    [Fact]
     public async Task Discard_RemovesTheServerCopyToo()
     {
         await InitializeAsync();
@@ -139,7 +175,7 @@ public sealed class MailDraftServiceTests
         var foreignUid = _server.Drafts.Add(null, Outgoing("Webmail draft"));
         var message = await AddLocalCopyAsync(foreignUid, draftId: null);
 
-        var draft = await service.OpenFromMessageAsync(message.Id);
+        var draft = (await service.OpenFromMessageAsync(message.Id))?.Draft;
         Assert.NotNull(draft);
         Assert.False(draft.NeedsUpload);
         Assert.Equal("Webmail draft", draft.Subject);
@@ -180,7 +216,7 @@ public sealed class MailDraftServiceTests
         };
         await _database.Messages.UpsertAsync(message);
 
-        var draft = await service.OpenFromMessageAsync(message.Id);
+        var draft = (await service.OpenFromMessageAsync(message.Id))?.Draft;
 
         Assert.Equal("<p>Hello <b>you</b></p>", draft!.BodyHtml);
         Assert.Equal("Hello you", draft.Body);
@@ -195,7 +231,7 @@ public sealed class MailDraftServiceTests
         var uid = _server.Drafts.Add(draftId, Outgoing("From the office"));
         var message = await AddLocalCopyAsync(uid, draftId);
 
-        var draft = await service.OpenFromMessageAsync(message.Id);
+        var draft = (await service.OpenFromMessageAsync(message.Id))?.Draft;
 
         Assert.Equal(draftId, draft!.Id);
         Assert.False(draft.NeedsUpload);
@@ -246,7 +282,7 @@ public sealed class MailDraftServiceTests
         var service = CreateService();
         var uid = _server.Drafts.Add(null, Outgoing("Foreign"));
         var message = await AddLocalCopyAsync(uid, null);
-        var draft = await service.OpenFromMessageAsync(message.Id);
+        var draft = (await service.OpenFromMessageAsync(message.Id))?.Draft;
         await _database.Folders.SetSyncStateAsync(_draftsFolder.Id, new(2, null));
         await service.SaveAsync(Content(draft!.Id, subject: "Edited"));
         Assert.False(await service.TryPushAsync(draft.Id));

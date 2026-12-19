@@ -199,28 +199,22 @@ public partial class MainWindowViewModel
             return;
         }
 
-        Draft? draft = null;
-        IReadOnlyList<AttachmentData> attachments = [];
-        await RunDraftStoreAsync(async () =>
+        // All of it or nothing: a draft opened without its attachments would lose them at the next save
+        OpenedDraft? opened = null;
+        var read = await RunDraftStoreAsync(async () =>
         {
-            draft = selected.IsLocalDraft
+            opened = selected.IsLocalDraft
                 ? await Task.Run(() => service.ReopenAsync(selected.DraftId!.Value))
                 : await Task.Run(() => service.OpenFromMessageAsync(selected.Id));
-
-            if (draft != null)
-            {
-                var id = draft.Id;
-                attachments = await Task.Run(() => service.ListAttachmentsAsync(id));
-            }
         });
 
-        if (draft == null)
+        if (!read || opened == null)
         {
             StatusText = "This draft can't be opened right now";
             return;
         }
 
-        await OpenStoredDraftAsync(draft, attachments, minimized: false);
+        await OpenStoredDraftAsync(opened.Draft, opened.Attachments, minimized: false);
     }
 
     /// <summary>
@@ -231,18 +225,32 @@ public partial class MainWindowViewModel
         if (_draftService is not { } service)
             return;
 
+        IReadOnlyList<Draft> drafts;
         try
         {
-            var drafts = await Task.Run(() => service.ListOpenAsync());
-            foreach (var draft in drafts)
-            {
-                var attachments = await Task.Run(() => service.ListAttachmentsAsync(draft.Id));
-                await OpenStoredDraftAsync(draft, attachments, minimized: true);
-            }
+            drafts = await Task.Run(() => service.ListOpenAsync());
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Failed to restore drafts: {ex.GetType().Name}");
+            return;
+        }
+
+        // One that can't be read stays open in the store and is tried again next time
+        foreach (var draft in drafts)
+        {
+            OpenedDraft? opened = null;
+            try
+            {
+                opened = await Task.Run(() => service.ReopenAsync(draft.Id));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Failed to restore a draft: {ex.GetType().Name}");
+            }
+
+            if (opened != null)
+                await OpenStoredDraftAsync(opened.Draft, opened.Attachments, minimized: true);
         }
     }
 

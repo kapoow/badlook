@@ -7,6 +7,9 @@ namespace Badlook.Sync;
 /// <param name="Remaining">Drafts still waiting for the server.</param>
 public sealed record DraftPushResult(int Pushed, int Remaining);
 
+/// <summary>A draft opened for editing, with all of its attachments.</summary>
+public sealed record OpenedDraft(Draft Draft, IReadOnlyList<AttachmentData> Attachments);
+
 /// <summary>
 /// Drafts: saved locally first, then copied to the account's Drafts folder, replacing the
 /// previous copy. Server work that fails (offline) stays pending and is retried by the next sync.
@@ -69,16 +72,21 @@ public sealed class MailDraftService
     }
 
     /// <summary>
-    /// Marks the draft open again (e.g. picked from the Drafts folder) and returns it.
+    /// Marks the draft open again (e.g. picked from the Drafts folder) and returns it with its attachments.
+    /// It is marked open only once all of it has been read, so a failed read can't open part of it.
     /// </summary>
-    public async Task<Draft?> ReopenAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<OpenedDraft?> ReopenAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var draft = await _draftRepository.GetAsync(id, cancellationToken);
         if (draft == null || draft.IsDeleted)
             return null;
 
+        var attachments = await _draftRepository.ListAttachmentsAsync(id, cancellationToken);
+        if ((await _draftRepository.GetAsync(id, cancellationToken))?.Revision != draft.Revision)
+            throw new InvalidOperationException("The draft changed while it was being opened.");
+
         await _draftRepository.SetOpenAsync(id, true, cancellationToken);
-        return draft with { IsOpen = true };
+        return new OpenedDraft(draft with { IsOpen = true }, attachments);
     }
 
     /// <summary>
@@ -86,7 +94,7 @@ public sealed class MailDraftService
     /// otherwise a new local draft. A draft written in another mail program is replaced on the
     /// server by this one once it is saved.
     /// </summary>
-    public async Task<Draft?> OpenFromMessageAsync(Guid messageId, CancellationToken cancellationToken = default)
+    public async Task<OpenedDraft?> OpenFromMessageAsync(Guid messageId, CancellationToken cancellationToken = default)
     {
         var message = await _messageRepository.GetByIdAsync(messageId, cancellationToken);
         if (message == null || message.Download != MessageDownload.Complete)
@@ -126,12 +134,12 @@ public sealed class MailDraftService
             : [];
 
         await _draftRepository.AddAsync(draft, attachments, cancellationToken);
-        return draft;
+        return new OpenedDraft(draft, attachments);
     }
 
     /// <summary>
-    /// The composer was closed. A draft the server has in full then only lives in the Drafts folder;
-    /// otherwise it is kept locally until it has been uploaded.
+    /// The composer was closed. A draft whose server copy holds all of it then only lives in the Drafts
+    /// folder; otherwise it is kept locally (and uploaded, if it still needs that).
     /// </summary>
     public async Task CloseAsync(Guid id, CancellationToken cancellationToken = default)
     {
@@ -139,7 +147,7 @@ public sealed class MailDraftService
         if (draft == null || draft.IsDeleted)
             return;
 
-        if (!draft.NeedsUpload && draft.UploadedFolderId != null)
+        if (await ServerCopyHoldsAllAsync(draft, cancellationToken))
         {
             await _draftRepository.DeleteAsync(id, cancellationToken);
         }
@@ -147,6 +155,36 @@ public sealed class MailDraftService
         {
             await _draftRepository.SetOpenAsync(id, false, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Whether the draft can be opened again from its server copy as it is now: the copy is stored here in
+    /// full (not too large to fetch, not removed by another program) and shows the same recipients, subject
+    /// and attachments. A server copy leaves out half-typed addresses, so a draft with those stays local.
+    /// </summary>
+    private async Task<bool> ServerCopyHoldsAllAsync(Draft draft, CancellationToken cancellationToken)
+    {
+        if (draft.NeedsUpload || draft.UploadedFolderId is not { } folderId || draft.Subject != draft.Subject.Trim())
+            return false;
+
+        foreach (var field in new[] { draft.To, draft.Cc, draft.Bcc })
+        {
+            if (!EmailAddressList.TryParse(field, out _, out _))
+                return false;
+        }
+
+        var copy = await _messageRepository.GetDraftCopyAsync(folderId, draft.Id, cancellationToken);
+        if (copy is not { Download: MessageDownload.Complete }
+            || copy.Subject != draft.Subject
+            || EmailAddressList.Format(copy.To) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.To))
+            || EmailAddressList.Format(copy.Cc) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.Cc))
+            || EmailAddressList.Format(copy.Bcc) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.Bcc)))
+            return false;
+
+        var local = await _draftRepository.ListAttachmentsAsync(draft.Id, cancellationToken);
+        var stored = _attachmentService == null ? [] : await _attachmentService.ListStoredAsync(copy.Id, cancellationToken);
+        return stored.Select(attachment => (attachment.FileName, attachment.Size))
+            .SequenceEqual(local.Select(attachment => (attachment.FileName, attachment.Size)));
     }
 
     /// <summary>
@@ -301,7 +339,7 @@ public sealed class MailDraftService
 
         // A closed draft lives on in the Drafts folder once the server has all of it
         var current = await _draftRepository.GetAsync(draft.Id, cancellationToken);
-        if (current is { IsOpen: false, IsDeleted: false } && !current.NeedsUpload)
+        if (current is { IsOpen: false, IsDeleted: false } && await ServerCopyHoldsAllAsync(current, cancellationToken))
         {
             await _draftRepository.DeleteAsync(draft.Id, cancellationToken);
         }

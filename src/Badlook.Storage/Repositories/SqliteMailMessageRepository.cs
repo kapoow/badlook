@@ -26,6 +26,24 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             : null;
     }
 
+    public async Task<MailMessage?> GetDraftCopyAsync(Guid folderId, Guid draftId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = MessageSelectSql + """
+             WHERE messages.folder_id = $folder_id AND messages.draft_id = $draft_id
+             ORDER BY messages.imap_uid DESC
+             LIMIT 1;
+            """;
+        AddParameter(command, "$folder_id", ToSqliteId(folderId));
+        AddParameter(command, "$draft_id", ToSqliteId(draftId));
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? ReadMessage(reader)
+            : null;
+    }
+
     public async Task<MailMessage?> GetByImapUidAsync(
         Guid accountId,
         Guid folderId,
