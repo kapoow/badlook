@@ -42,31 +42,31 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
                     <Button Classes="onAccent"
                             Command="{Binding ToggleMinimizedCommand}"
-                            ToolTip.Tip="Minimize"
+                            ToolTip.Tip="Minimize" AutomationProperties.Name="Minimize draft"
                             IsVisible="{Binding !IsMinimized}">
                         <icons:MaterialIcon Kind="WindowMinimize" Width="16" Height="16"/>
                     </Button>
                     <Button Classes="onAccent"
                             Command="{Binding ToggleMinimizedCommand}"
-                            ToolTip.Tip="Open"
+                            ToolTip.Tip="Open" AutomationProperties.Name="Open draft"
                             IsVisible="{Binding IsMinimized}">
                         <icons:MaterialIcon Kind="ChevronUp" Width="16" Height="16"/>
                     </Button>
                     <Button Classes="onAccent"
                             Command="{Binding ToggleExpandedCommand}"
-                            ToolTip.Tip="Expand"
+                            ToolTip.Tip="Expand" AutomationProperties.Name="Expand draft"
                             IsVisible="{Binding !IsExpanded}">
                         <icons:MaterialIcon Kind="ArrowExpand" Width="16" Height="16"/>
                     </Button>
                     <Button Classes="onAccent"
                             Command="{Binding ToggleExpandedCommand}"
-                            ToolTip.Tip="Shrink (Esc)"
+                            ToolTip.Tip="Shrink (Esc)" AutomationProperties.Name="Shrink draft"
                             IsVisible="{Binding IsExpanded}">
                         <icons:MaterialIcon Kind="ArrowCollapse" Width="16" Height="16"/>
                     </Button>
                     <Button Classes="onAccent"
                             Command="{Binding CloseCommand}"
-                            ToolTip.Tip="Close (keeps the draft)">
+                            ToolTip.Tip="Close (keeps the draft)" AutomationProperties.Name="Close draft">
                         <icons:MaterialIcon Kind="Close" Width="16" Height="16"/>
                     </Button>
                 </StackPanel>
@@ -114,25 +114,25 @@
                                 Padding="8,4"
                                 Command="{Binding ToggleCcBccCommand}"
                                 IsVisible="{Binding !ShowCcBcc}"/>
-                        <TextBox x:Name="ToBox" Classes="bare" Text="{Binding To}"/>
+                        <TextBox x:Name="ToBox" Classes="bare" Text="{Binding To}" AutomationProperties.Name="To"/>
                     </DockPanel>
                 </Border>
                 <Border Classes="field" IsVisible="{Binding ShowCcBcc}">
                     <DockPanel>
                         <TextBlock Classes="label" Text="Cc"/>
-                        <TextBox Classes="bare" Text="{Binding Cc}"/>
+                        <TextBox Classes="bare" Text="{Binding Cc}" AutomationProperties.Name="Cc"/>
                     </DockPanel>
                 </Border>
                 <Border Classes="field" IsVisible="{Binding ShowCcBcc}">
                     <DockPanel>
                         <TextBlock Classes="label" Text="Bcc"/>
-                        <TextBox Classes="bare" Text="{Binding Bcc}"/>
+                        <TextBox Classes="bare" Text="{Binding Bcc}" AutomationProperties.Name="Bcc"/>
                     </DockPanel>
                 </Border>
                 <Border Classes="field">
                     <DockPanel>
                         <TextBlock Classes="label" Text="Subject"/>
-                        <TextBox Classes="bare" Text="{Binding Subject}"/>
+                        <TextBox Classes="bare" Text="{Binding Subject}" AutomationProperties.Name="Subject"/>
                     </DockPanel>
                 </Border>
 
@@ -257,7 +257,7 @@
                         Classes="subtle"
                         Command="{Binding DiscardCommand}"
                         IsEnabled="{Binding !IsSending}"
-                        ToolTip.Tip="Delete draft">
+                        ToolTip.Tip="Delete draft" AutomationProperties.Name="Delete draft">
                     <icons:MaterialIcon Kind="DeleteOutline" Width="18" Height="18"/>
                 </Button>
                 <Panel Margin="14,0,8,0" VerticalAlignment="Center">

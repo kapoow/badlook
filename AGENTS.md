@@ -50,6 +50,7 @@ setup and [ROADMAP](ROADMAP.md) for priorities. Target .NET 10 and Avalonia 12.
   and `tools/ui/display.sh --stop` afterward. Never drive the user's desktop (:0).
 - After platform-specific changes and before team builds, verify Windows credential storage,
   paths, WebView2 focus, draft restoration and immediate collapse after typing on Windows.
+  `. tools/ui/windows.ps1` drives the app there by accessible names; give new controls one.
 
 ## Documentation and handoffs
 
