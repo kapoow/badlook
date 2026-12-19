@@ -90,7 +90,10 @@ public partial class MainWindowViewModel
             account.Id,
             $"{(replyAll ? "reply-all" : "reply")}:{original.Id}",
             Guid.NewGuid(),
-            isStored: false);
+            isStored: false,
+            notice: original.ReplyTo is { Count: > 0 } addresses && addresses.Any(a => !a.Equals(original.From))
+                ? "Reply-To differs from the sender. Check the recipient addresses before sending."
+                : original.From.IsUnknownSender ? "Unknown sender. Enter a verified recipient address." : null);
     }
 
     private async Task StartForwardAsync()
@@ -137,7 +140,7 @@ public partial class MainWindowViewModel
         string? sourceKey,
         Guid draftId,
         bool isStored,
-        bool minimized = false)
+        bool minimized = false, string? notice = null)
     {
         // A new draft sends the expanded one back to the strip; get its last typing before its editor goes
         await FlushExpandedAsync();
@@ -179,6 +182,7 @@ public partial class MainWindowViewModel
             sourceKey)
         {
             IsMinimized = minimized,
+            Error = notice,
         };
 
         // A new draft goes into the strip, so a centred one steps back into it too
@@ -315,11 +319,30 @@ public partial class MainWindowViewModel
         }
     }
 
-    public async Task SendDraftAsync(ComposerViewModel draft)
+    public async Task SendDraftAsync(ComposerViewModel draft, bool confirmedRetry = false)
     {
         if (draft.IsSending || _sendService == null)
             return;
 
+        if (draft.SubmissionUncertain && !confirmedRetry)
+        {
+            draft.ConfirmResend();
+            return;
+        }
+
+        draft.IsSending = true;
+        try
+        {
+            await SubmitDraftAsync(draft);
+        }
+        finally
+        {
+            draft.IsSending = false;
+        }
+    }
+
+    private async Task SubmitDraftAsync(ComposerViewModel draft)
+    {
         await draft.FlushEditorAsync();
 
         if (!EmailAddressList.TryParse(draft.To, out var to, out var error) ||
@@ -358,34 +381,35 @@ public partial class MainWindowViewModel
             draft.Attachments.Select(attachment => attachment.Data).ToList(),
             draft.BodyHtml);
 
-        draft.IsSending = true;
         draft.Error = null;
         StatusText = "Sending...";
 
+        MailSendResult result;
         try
         {
-            var sendService = _sendService;
-            var accountId = account.Id;
-            var result = await Task.Run(() => sendService.SendAsync(accountId, message));
-
-            draft.IsSending = false;
-            RemoveComposer(draft);
-            _ = RememberLastSentFromAsync(account.EmailAddress.Address);
-
-            // Sent, so it no longer belongs in Drafts
-            _ = DeleteStoredDraftAsync(draft);
-            StatusText = result.SavedToSentFolder
-                ? "Message sent"
-                : "Message sent, but a copy could not be saved to Sent";
+            result = await Task.Run(() => _sendService!.SendAsync(account.Id, message));
+        }
+        catch (SubmissionUncertainException ex)
+        {
+            draft.SubmissionUncertain = true;
+            draft.Error = ex.Message;
+            StatusText = "Sending status unknown";
+            return;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Send error: {ex.GetType().Name}");
-            draft.IsSending = false;
-            draft.Error = $"Sending failed: {ex.Message}";
+            draft.Error = "Sending failed. Check your account and connection.";
             StatusText = "Sending failed";
             return;
         }
+
+        RemoveComposer(draft);
+        _ = RememberLastSentFromAsync(account.EmailAddress.Address);
+        _ = DeleteStoredDraftAsync(draft);
+        StatusText = result.SavedToSentFolder
+            ? "Message sent"
+            : "Message sent, but a copy could not be saved to Sent";
 
         // Pull the Sent copy into the local store, keeping the send result visible afterwards
         // The worker waits for a sync already in progress, then runs a fresh one

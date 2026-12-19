@@ -146,6 +146,37 @@ public sealed class MailMoveServiceTests
         Assert.Null(await _database.Messages.GetByIdAsync(message.Id));
     }
 
+    [Fact]
+    public async Task ReusedUid_IsNotMovedByDirectOrQueuedPush()
+    {
+        await InitializeAsync(withArchive: true);
+        var message = await InboxMessageAsync(1);
+        var service = CreateService();
+        await service.ArchiveAsync(message.Id);
+        _server.Inbox.ResetUidValidity(2000, 1);
+        Assert.False(await service.TryPushAsync(message.Id));
+        var conflict = Assert.Single((await SyncAsync()).Conflicts);
+        Assert.NotNull(conflict.Move);
+        Assert.Empty(_server.Moved);
+        Assert.Empty(_server.DeletedForGood);
+        Assert.NotEqual(message.Id, (await InboxMessageAsync(1)).Id);
+    }
+
+    [Fact]
+    public async Task NoTargetedExpunge_PermanentDeleteStaysQueued()
+    {
+        await InitializeAsync(withArchive: true);
+        var message = await InboxMessageAsync(1);
+        var service = CreateService();
+        await service.DeleteAsync(message.Id);
+        Assert.True(await service.TryPushAsync(message.Id));
+        _server.SupportsUidPlus = false;
+        Assert.True(await service.DeleteAsync(message.Id));
+        Assert.False(await service.TryPushAsync(message.Id));
+        Assert.NotNull(await _database.PendingMoves.GetAsync(message.Id));
+        Assert.Empty(_server.DeletedForGood);
+    }
+
     private MailMoveService CreateService() =>
         new(_database.Accounts, _database.Folders, _database.Messages, _database.PendingMoves, _server, new FakeCredentialStore());
 

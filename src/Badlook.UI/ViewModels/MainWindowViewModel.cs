@@ -248,21 +248,24 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>
     /// Stops background syncing. Called when the app exits.
     /// </summary>
-    public async Task ShutdownAsync()
+    public async Task<bool> ShutdownAsync()
     {
-        await SaveOpenDraftsAsync();
+        if (!await SaveOpenDraftsAsync())
+            return false;
 
         if (_syncWorker != null)
         {
-            await _syncWorker.DisposeAsync();
+            try { await _syncWorker.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (Exception ex) { Console.WriteLine($"Sync shutdown failed: {ex.GetType().Name}"); }
         }
+        return true;
     }
 
     public void ApplyLoadError(Exception exception)
     {
         AccountName = "Badlook";
         StatusText = "Local mailbox failed to load.";
-        ErrorMessage = exception.Message;
+        ErrorMessage = "Check your profile permissions and available disk space, then restart Badlook.";
         SelectedMessage = null;
         IsLoading = false;
     }
@@ -310,6 +313,8 @@ public partial class MainWindowViewModel : ViewModelBase
 
             if (result != null)
             {
+                if (result.Failures.Count == 0)
+                    SetConflicts(result.Conflicts);
                 _remainingMessages = result.RemainingMessages;
                 OnPropertyChanged(nameof(HasOlderMail));
                 OnPropertyChanged(nameof(SyncHistoryLabel));
@@ -318,7 +323,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
             var statusOverride = _statusAfterNextSync;
             _statusAfterNextSync = null;
-            StatusText = result is { Succeeded: true } && statusOverride != null
+            StatusText = result is { Succeeded: true, QueuedFlagChanges: 0 } && statusOverride != null
                 ? statusOverride
                 : FormatSyncStatus(result, error);
         });
@@ -327,7 +332,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private string FormatSyncStatus(MailSyncResult? result, Exception? error)
     {
         if (result == null)
-            return $"Sync failed: {error?.Message ?? "unknown error"}";
+            return "Sync failed. Check your connection and local storage.";
 
         var status = result.Failures switch
         {
@@ -337,6 +342,13 @@ public partial class MainWindowViewModel : ViewModelBase
             var failures => $"Sync failed for {failures.Count} accounts: {string.Join(", ", failures.Select(f => f.Account.DisplayName))}",
         };
 
+        if (result.FolderFailures.Count > 0)
+        {
+            var folders = string.Join(", ", result.FolderFailures);
+            status = result.Failures.Count == 0 ? $"Partial sync. Check {folders}" : $"{status} · Check {folders}";
+        }
+        if (result.PausedChanges > 0)
+            status = $"{result.PausedChanges} changes paused. Click Sync to retry · {status}";
         if (result.NewInboxMessages > 0)
         {
             status += result.NewInboxMessages == 1 ? " · 1 new message" : $" · {result.NewInboxMessages} new messages";
@@ -403,6 +415,10 @@ public partial class MainWindowViewModel : ViewModelBase
 
         var accounts = await Task.Run(() => _accountRepository.ListAsync());
         _accounts = accounts;
+        var conflicts = new List<SyncConflict>();
+        foreach (var account in accounts)
+            conflicts.AddRange(await _messageRepository.ListConflictsAsync(account.Id));
+        SetConflicts(conflicts);
         OnPropertyChanged(nameof(ShowWelcome));
         _accountBrushes = accounts
             .Select((account, index) => (account.Id, Brush: (IBrush)Brush.Parse(AccountColors[index % AccountColors.Length])))

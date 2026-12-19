@@ -4,6 +4,12 @@ namespace Badlook.Core.Mail;
 
 public sealed class EmailAddress : IEquatable<EmailAddress>
 {
+    public static EmailAddress UnknownSender { get; } = new("unknown@badlook.invalid", "Unknown");
+
+    // Older databases used a routable placeholder.
+    public bool IsUnknownSender => Equals(UnknownSender)
+        || (NormalizedAddress == "unknown@unknown.com" && DisplayName == "Unknown");
+
     public EmailAddress(string address, string? displayName = null)
     {
         Address = NormalizeAddress(address);

@@ -23,6 +23,7 @@ sealed class Program
 
     private static void LoadEnvironmentFile()
     {
+#if DEBUG
         var envPath = Path.Combine(Directory.GetCurrentDirectory(), ".env");
         if (File.Exists(envPath))
         {
@@ -31,6 +32,7 @@ sealed class Program
             Console.WriteLine($"Loaded environment from: {envPath}");
         }
 
+#endif
         if (AppDataPaths.DataDirectory is { } dataDirectory)
         {
             Directory.CreateDirectory(dataDirectory);

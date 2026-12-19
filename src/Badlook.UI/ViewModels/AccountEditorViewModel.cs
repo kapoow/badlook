@@ -479,6 +479,9 @@ public sealed class AccountEditorViewModel : ViewModelBase
             SmtpSecurity.UseSsl);
 
         var username = string.IsNullOrWhiteSpace(Username) ? address.Address : Username.Trim();
+        if (_existing != null && !_existing.HasSameServers(account) && string.IsNullOrEmpty(Password))
+            return Fail("Server settings changed. Verify both servers and re-enter your password.");
+
         credentials = !string.IsNullOrEmpty(Password)
             ? new AccountCredentials(username, Password)
             : _storedCredentials is { } stored ? stored with { Username = username } : null;
@@ -549,6 +552,9 @@ public sealed class AccountEditorViewModel : ViewModelBase
     {
         if (!SetField(ref field, value, propertyName))
             return false;
+
+        if (_existing != null)
+            Password = string.Empty;
 
         if (!_applyingPreset && SelectedProvider.Preset != null)
         {

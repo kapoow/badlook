@@ -15,15 +15,28 @@ public sealed class SmtpMailSender(ServerCertificatePolicy? certificatePolicy = 
     {
         var mimeMessage = MimeMessageMapper.ToMimeMessage(message);
 
-        using var client = new SmtpClient();
-        await ConnectAsync(client, account, credentials, cancellationToken);
-        await client.SendAsync(MimeKit.FormatOptions.Default, new SmtpSendRequest(mimeMessage), cancellationToken);
-        await client.DisconnectAsync(true, cancellationToken);
-
-        // Bcc is not transmitted by SmtpClient, but is kept in this copy for the Sent folder
+        // Preserve Bcc in Sent and finish all local preparation before submitting.
         using var stream = new MemoryStream();
         await mimeMessage.WriteToAsync(stream, cancellationToken);
-        return stream.ToArray();
+        var copy = stream.ToArray();
+
+        using var client = new SmtpClient();
+        await ConnectAsync(client, account, credentials, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            await client.SendAsync(MimeKit.FormatOptions.Default, new SmtpSendRequest(mimeMessage), cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or MailKit.ProtocolException
+            or System.Net.Sockets.SocketException or OperationCanceledException)
+        {
+            throw new SubmissionUncertainException(ex);
+        }
+
+        // SMTP already accepted the message. QUIT cannot change that result.
+        try { await client.DisconnectAsync(true, cancellationToken); }
+        catch (Exception) { /* Dispose closes the transport. */ }
+        return copy;
     }
 
     public async Task VerifyAsync(MailAccount account, AccountCredentials credentials, CancellationToken cancellationToken = default)

@@ -53,31 +53,30 @@ public partial class App : Application
             // Awaited here rather than blocked on in Exit: ShutdownAsync continues on the UI thread, so
             // waiting for it there could never finish and always ran out the timeout.
             var shutDown = false;
-            Task? shutdown = null;
+            var closing = false;
             mainWindow.Closing += async (_, e) =>
             {
-                if (shutDown)
-                    return;
-
+                if (shutDown) return;
                 e.Cancel = true;
+                if (closing) return;
 
-                // A second close while the first is still saving (X clicked twice) waits for the same shutdown
-                shutdown ??= viewModel.ShutdownAsync();
+                closing = true;
+                mainWindow.IsEnabled = false;
                 try
                 {
-                    // Don't hold up closing for long
-                    await shutdown.WaitAsync(TimeSpan.FromSeconds(3));
+                    await Task.Yield();
+                    shutDown = await viewModel.ShutdownAsync();
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"Shutdown did not finish: {ex.GetType().Name}");
                 }
-
-                if (!shutDown)
+                finally
                 {
-                    shutDown = true;
-                    mainWindow.Close();
+                    closing = false;
+                    if (!shutDown) mainWindow.IsEnabled = true;
                 }
+                if (shutDown) mainWindow.Close();
             };
 
             _ = LoadMainWindowAsync(viewModel);

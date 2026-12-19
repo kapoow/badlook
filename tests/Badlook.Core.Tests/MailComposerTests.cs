@@ -10,6 +10,36 @@ public sealed class MailComposerTests
     private static readonly EmailAddress Carol = new("carol@example.com", "Carol");
 
     [Fact]
+    public void ReplyAll_LegacyUnknownSender_LeavesAllRecipientsEmpty()
+    {
+        var original = CreateMessage(new EmailAddress("unknown@unknown.com", "Unknown"), to: [Me, Bob]);
+        var draft = MailComposer.CreateReply(original, Me, replyAll: true);
+        Assert.Empty(draft.To);
+        Assert.Empty(draft.Cc);
+    }
+
+    [Fact]
+    public void QuotesKeepFormattingWithoutResourceReferencesBeforeEditorStarts()
+    {
+        var original = CreateMessage(Alice, to: [Me]) with
+        {
+            BodyHtml = """
+                <div style="background:url(https://example.com/image)"><strong>Hello</strong>
+                <img src="https://example.com/image"><a href="file:///private">local</a>
+                <a href="https://example.com/page">page</a></div>
+                """
+        };
+        foreach (var draft in new[] { MailComposer.CreateReply(original, Me, false), MailComposer.CreateForward(original) })
+        {
+            Assert.Contains("<strong>Hello</strong>", draft.BodyHtml);
+            Assert.Contains("https://example.com/page", draft.BodyHtml);
+            Assert.DoesNotContain("example.com/image", draft.BodyHtml);
+            Assert.DoesNotContain("file:", draft.BodyHtml);
+            Assert.DoesNotContain("style=", draft.BodyHtml);
+        }
+    }
+
+    [Fact]
     public void Reply_GoesToSenderWithReSubjectAndThreadingHeaders()
     {
         var original = CreateMessage(Alice, to: [Me, Bob], references: ["root@example.com"]);

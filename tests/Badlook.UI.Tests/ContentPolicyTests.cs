@@ -1,3 +1,6 @@
+using Badlook.Core.Mail;
+using Badlook.UI.Services;
+using Badlook.UI.Views.Editor;
 using Badlook.UI.ViewModels;
 using Badlook.UI.Views;
 
@@ -19,6 +22,95 @@ public sealed class ContentPolicyTests
     [InlineData("file\u202e.txt", "text/plain", false)]
     public void DirectOpeningRequiresSafeNameAndMatchingType(string name, string mime, bool expected) =>
         Assert.Equal(expected, AttachmentFiles.CanOpen(name, mime));
+
+    [Theory]
+    [InlineData("report.exe", "application/pdf")]
+    [InlineData("report.pdf", "application/pdf")]
+    [InlineData("photo.png", "image/png")]
+    public async Task RejectedAttachmentNeverInvokesSystemLauncher(string fileName, string mime)
+    {
+        var owner = new MainWindowViewModel();
+        var file = new AttachmentItemViewModel(Guid.NewGuid(), fileName, mime, 4, "text"u8.ToArray());
+        var launches = 0;
+        await owner.OpenAttachmentAsync(file, _ => launches++);
+        Assert.Equal(0, launches);
+        Assert.Contains("Save As", owner.StatusText);
+    }
+
+    [Fact]
+    public void EditorAcceptsOnlyTheBundledPage()
+    {
+        Assert.True(HtmlEditor.IsEditorPage(HtmlEditor.EditorPage));
+        Assert.False(HtmlEditor.IsEditorPage(null));
+        Assert.False(HtmlEditor.IsEditorPage(new Uri(HtmlEditor.EditorPage, "other.html")));
+        Assert.False(HtmlEditor.IsEditorPage(new Uri(HtmlEditor.EditorPage, "?other")));
+        Assert.False(HtmlEditor.IsEditorPage(new Uri("https://example.com/editor.html")));
+    }
+
+    [Fact]
+    public async Task AttachmentReadEnforcesRemainingBudgetEvenWithUnknownSize()
+    {
+        using var exact = new MemoryStream(new byte[8]);
+        Assert.Equal(8, (await AttachmentFiles.ReadForDraftAsync(exact, 8)).Length);
+        using var large = new MemoryStream(new byte[9]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => AttachmentFiles.ReadForDraftAsync(large, 8));
+        Assert.Equal(0, large.Position);
+        using var unknown = new NonSeekableStream(new byte[30]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => AttachmentFiles.ReadForDraftAsync(unknown, 8));
+        Assert.Equal(9, unknown.Position);
+    }
+
+    private sealed class NonSeekableStream(byte[] content) : MemoryStream(content)
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Fact]
+    public async Task CleanupOnlyRemovesOldCopiesWithOwnedNames()
+    {
+        var profile = Directory.CreateTempSubdirectory("badlook-test-");
+        try
+        {
+            var database = Path.Combine(profile.FullName, "test.sqlite");
+            var old = await OpenedAttachments.WriteAsync(database, ".txt", [1]);
+            var current = await OpenedAttachments.WriteAsync(database, ".txt", [2]);
+            var other = Path.Combine(OpenedAttachments.DirectoryFor(database), "attachment-other.txt");
+            await File.WriteAllTextAsync(other, "keep");
+            File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-2));
+            File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddDays(-2));
+            if (OperatingSystem.IsWindows())
+            {
+                await AttachmentFiles.MarkDownloadedAsync(current);
+                Assert.Contains("ZoneId=3", await File.ReadAllTextAsync(current + ":Zone.Identifier"));
+            }
+            else
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(current));
+            OpenedAttachments.Clean(database);
+            Assert.False(File.Exists(old));
+            Assert.True(File.Exists(current));
+            Assert.True(File.Exists(other));
+        }
+        finally
+        {
+            profile.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task UnsavedDraftStaysOpenIfStorageIsUnavailable()
+    {
+        var owner = new MainWindowViewModel();
+        var draft = new ComposerViewModel(owner, Guid.NewGuid(), false, "New", ComposeDraft.Empty,
+            "", [], [], null, null);
+        owner.Composers.Add(draft);
+        draft.Subject = "Keep this";
+        await owner.CloseDraftAsync(draft);
+        Assert.Same(draft, Assert.Single(owner.Composers));
+        Assert.False(await owner.ShutdownAsync());
+        Assert.True(draft.HasUnsavedChanges);
+        await owner.DiscardDraftAsync(draft);
+        Assert.True(await owner.ShutdownAsync());
+    }
 
     [Fact]
     public void OpeningAlsoChecksFileContents()

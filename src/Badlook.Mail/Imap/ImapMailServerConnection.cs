@@ -57,16 +57,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
             return null;
         }
 
-        // Some folders can't be opened even without NoSelect
-        try
-        {
-            await imapFolder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  Cannot open folder: {ex.GetType().Name}");
-            return null;
-        }
+        await imapFolder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
 
         try
         {
@@ -115,10 +106,10 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
     }
 
     public async IAsyncEnumerable<RemoteMailMessage> FetchMessagesAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         IReadOnlyCollection<uint> uids,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default,
-        uint? manualDownloadUidValidity = null)
+        bool manual = false)
     {
         if (uids.Count == 0)
             yield break;
@@ -127,7 +118,8 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         await folder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
         try
         {
-            if (manualDownloadUidValidity is { } expected && (folder.UidValidity != expected || uids.Count != 1))
+            CheckGeneration(folder.UidValidity, expectedValidity);
+            if (manual && uids.Count != 1)
                 throw new InvalidOperationException("The folder changed. Sync again.");
 
             var ids = uids.Select(uid => new UniqueId(uid)).ToList();
@@ -143,7 +135,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
                 RemoteMailMessage message;
                 try
                 {
-                    message = await DownloadAsync(summary, manualDownloadUidValidity.HasValue,
+                    message = await DownloadAsync(summary, manual,
                         count => folder.GetStreamAsync(id, 0, count, cancellationToken, new TransferLimit(count)),
                         cancellationToken);
                 }
@@ -213,14 +205,14 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
             var sender = envelope?.From.Mailboxes.FirstOrDefault();
             EmailAddress.TryCreate(sender?.Address, sender?.Name, out var from);
             return new RemoteMailMessage(uid, envelope?.MessageId ?? Guid.NewGuid().ToString(),
-                envelope?.Subject ?? "(No subject)", from ?? new EmailAddress("unknown@unknown.com", "Unknown"),
+                envelope?.Subject ?? "(No subject)", from ?? EmailAddress.UnknownSender,
                 envelope?.Date ?? DateTimeOffset.UnixEpoch, seen, flagged, false, notice, notice, null,
                 ListUnsubscribe: "", ListUnsubscribePost: "", Download: deferred ? MessageDownload.Deferred : MessageDownload.Unavailable);
         }
     }
 
     public async Task<IReadOnlyList<MailingListHeaders>> FetchListHeadersAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         IReadOnlyCollection<uint> uids,
         CancellationToken cancellationToken = default)
     {
@@ -232,6 +224,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
 
         try
         {
+            CheckGeneration(imapFolder.UidValidity, expectedValidity);
             // BODY.PEEK[HEADER.FIELDS (...)]: two header lines per message, and nothing gets marked as read
             var request = new FetchRequest(MessageSummaryItems.UniqueId)
             {
@@ -265,7 +258,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
     }
 
     public async Task SetReadStateAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         uint uid,
         bool isRead,
         CancellationToken cancellationToken = default)
@@ -275,6 +268,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
 
         try
         {
+            CheckGeneration(imapFolder.UidValidity, expectedValidity);
             var uniqueId = new UniqueId(uid);
             if (isRead)
             {
@@ -292,7 +286,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
     }
 
     public async Task<MessageMoveResult> MoveAsync(
-        string sourceFolderFullName,
+        string sourceFolderFullName, uint expectedValidity,
         uint uid,
         string targetFolderFullName,
         CancellationToken cancellationToken = default)
@@ -302,13 +296,16 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         await source.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
         try
         {
+            CheckGeneration(source.UidValidity, expectedValidity);
             var uniqueId = new UniqueId(uid);
             if (!await ContainsAsync(source, uniqueId, cancellationToken))
                 return new MessageMoveResult(false, null);
 
-            // MOVE where supported; otherwise MailKit copies, marks deleted and expunges
+            // MailKit emulates MOVE with COPY + deletion on older servers.
+            if (!_client.Capabilities.Contains(ImapCapability.Move))
+                RequireTargetedExpunge(_client.Capabilities.Contains(ImapCapability.UidPlus));
             var newUid = await source.MoveToAsync(uniqueId, target, cancellationToken);
-            return new MessageMoveResult(true, newUid?.Id);
+            return new MessageMoveResult(true, newUid?.Id, newUid?.Validity ?? 0);
         }
         finally
         {
@@ -316,12 +313,13 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         }
     }
 
-    public async Task<bool> DeleteMessageAsync(string folderFullName, uint uid, CancellationToken cancellationToken = default)
+    public async Task<bool> DeleteMessageAsync(string folderFullName, uint expectedValidity, uint uid, CancellationToken cancellationToken = default)
     {
         var folder = await GetFolderAsync(folderFullName, cancellationToken);
         await folder.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
         try
         {
+            CheckGeneration(folder.UidValidity, expectedValidity);
             if (!await ContainsAsync(folder, new UniqueId(uid), cancellationToken))
                 return false;
 
@@ -381,7 +379,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
     };
 
     public async Task<DraftSaveResult> SaveDraftAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         OutgoingMailMessage message,
         Guid draftId,
         uint? replacesUid,
@@ -389,18 +387,20 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
     {
         var imapFolder = await GetFolderAsync(folderFullName, cancellationToken);
 
-        // Add the new copy first, so the draft is never missing from the server
-        var mimeMessage = MimeMessageMapper.ToDraftMimeMessage(message, draftId);
-        var request = new AppendRequest(mimeMessage, MessageFlags.Draft | MessageFlags.Seen);
-        var newUid = await imapFolder.AppendAsync(request, cancellationToken);
-
         await imapFolder.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
         try
         {
+            CheckGeneration(imapFolder.UidValidity, expectedValidity);
+            // Without targeted cleanup, keep the draft local instead of appending on every retry.
+            RequireTargetedExpunge(_client.Capabilities.Contains(ImapCapability.UidPlus));
             var copies = await FindDraftCopiesAsync(imapFolder, draftId, cancellationToken);
-
-            // Without UIDPLUS the new copy's UID is unknown; it is the newest one
-            var keep = newUid?.Id ?? (copies.Count > 0 ? copies.Max() : (uint?)null);
+            using var mimeMessage = MimeMessageMapper.ToDraftMimeMessage(message, draftId);
+            var request = new AppendRequest(mimeMessage, MessageFlags.Draft | MessageFlags.Seen);
+            var newUid = await imapFolder.AppendAsync(request, cancellationToken);
+            CheckGeneration(imapFolder.UidValidity, expectedValidity);
+            if (newUid is not { } appended || appended.Validity != expectedValidity)
+                throw new InvalidOperationException("Draft append was not confirmed in this folder.");
+            var keep = appended.Id;
             var remove = copies.Where(uid => uid != keep).ToList();
             if (replacesUid is { } replaced && replaced != keep && !remove.Contains(replaced))
             {
@@ -417,7 +417,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
     }
 
     public async Task<IReadOnlyList<uint>> DeleteDraftAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         Guid draftId,
         uint? uid,
         CancellationToken cancellationToken = default)
@@ -426,6 +426,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         await imapFolder.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
         try
         {
+            CheckGeneration(imapFolder.UidValidity, expectedValidity);
             var remove = await FindDraftCopiesAsync(imapFolder, draftId, cancellationToken);
             if (uid is { } extra && !remove.Contains(extra))
             {
@@ -457,18 +458,23 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         if (uids.Count == 0)
             return;
 
+        RequireTargetedExpunge(_client.Capabilities.Contains(ImapCapability.UidPlus));
         var uniqueIds = uids.Select(uid => new UniqueId(uid)).ToList();
         await imapFolder.AddFlagsAsync(uniqueIds, MessageFlags.Deleted, true, cancellationToken);
 
-        // UID EXPUNGE removes only these; without UIDPLUS, expunge whatever is marked deleted
-        if (_client.Capabilities.Contains(ImapCapability.UidPlus))
-        {
-            await imapFolder.ExpungeAsync(uniqueIds, cancellationToken);
-        }
-        else
-        {
-            await imapFolder.ExpungeAsync(cancellationToken);
-        }
+        await imapFolder.ExpungeAsync(uniqueIds, cancellationToken);
+    }
+
+    internal static void RequireTargetedExpunge(bool supported)
+    {
+        if (!supported)
+            throw new NotSupportedException("The server cannot safely remove individual messages.");
+    }
+
+    internal static void CheckGeneration(uint actual, uint expected)
+    {
+        if (expected == 0 || expected != actual)
+            throw new InvalidOperationException("The folder generation has changed or is unknown.");
     }
 
     private async Task<ImapMailFolder> GetFolderAsync(string fullName, CancellationToken cancellationToken)

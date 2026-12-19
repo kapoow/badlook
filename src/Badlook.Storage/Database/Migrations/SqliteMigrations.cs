@@ -25,6 +25,21 @@ public static class SqliteMigrations
         new(11, "Store message dates in UTC", MessageDatesUtcSql),
         new(12, "Index cached mail for search", MailSearchSql),
         new(13, "Deferred message downloads", "ALTER TABLE messages ADD COLUMN download_state INTEGER NOT NULL DEFAULT 0;"),
+        new(14, "Bind cached UIDs to folder generations", """
+            ALTER TABLE messages ADD COLUMN uid_validity INTEGER NOT NULL DEFAULT 0;
+            UPDATE messages SET uid_validity = COALESCE(
+                (SELECT uid_validity FROM folders WHERE id = messages.folder_id), 0);
+            -- A foreign draft may predate the current folder generation. Never infer its generation.
+            ALTER TABLE drafts ADD COLUMN replaces_uid_validity INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE sync_conflicts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+                uid_validity INTEGER NOT NULL, imap_uid INTEGER NOT NULL,
+                message_id TEXT NOT NULL, subject TEXT NOT NULL,
+                flag INTEGER, value INTEGER, kind INTEGER, target_folder_id TEXT, target_role INTEGER,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            """),
     ];
 
     public static int LatestVersion => All[^1].Version;

@@ -18,5 +18,6 @@ public sealed record PendingFlagChange(
     MessageFlagKind Flag,
     bool Value,
     int Attempts,
-    string? LastError
+    string? LastError,
+    uint UidValidity = 0
 );

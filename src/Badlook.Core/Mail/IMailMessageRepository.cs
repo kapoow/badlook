@@ -57,6 +57,10 @@ public interface IMailMessageRepository
         IReadOnlyCollection<uint> uids,
         CancellationToken cancellationToken = default);
 
+    Task ReconcileGenerationAsync(Guid folderId, uint validity, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<SyncConflict>> ListConflictsAsync(Guid accountId, CancellationToken cancellationToken = default);
+    Task DismissConflictAsync(long id, CancellationToken cancellationToken = default);
+
     Task DeleteByFolderAsync(Guid folderId, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(Guid id, CancellationToken cancellationToken = default);
@@ -65,7 +69,7 @@ public interface IMailMessageRepository
     /// Records that the server moved the message: it keeps its id, content and attachments under its
     /// new folder and UID. If that UID is already stored there (a sync got it first), this copy is dropped.
     /// </summary>
-    Task MoveAsync(Guid id, Guid folderId, uint imapUid, CancellationToken cancellationToken = default);
+    Task MoveAsync(Guid id, Guid folderId, uint imapUid, uint uidValidity, CancellationToken cancellationToken = default);
 
     /// <summary>UIDs of the folder's messages whose mailing-list headers were never fetched.</summary>
     Task<IReadOnlyList<uint>> GetUidsWithoutListHeadersAsync(Guid folderId, CancellationToken cancellationToken = default);

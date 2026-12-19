@@ -35,8 +35,10 @@ public sealed record MailMessage(
     Guid? DraftId = null,
     string? ListUnsubscribe = null,
     string? ListUnsubscribePost = null,
-    MessageDownload Download = MessageDownload.Complete
+    MessageDownload Download = MessageDownload.Complete,
+    uint UidValidity = 0
 )
 {
-    public MailingList? MailingList => MailingList.Parse(ListUnsubscribe, ListUnsubscribePost);
+    // No trusted verification of both signed headers yet. Only offer manual options.
+    public MailingList? MailingList => MailingList.Parse(ListUnsubscribe, listUnsubscribePost: null);
 }

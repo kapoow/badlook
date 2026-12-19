@@ -47,11 +47,17 @@ public sealed class MailDraftServiceTests
         await service.SaveAsync(Content(id, subject: "Second"));
         await service.TryPushAsync(id);
 
+        if (!supportsUidPlus)
+        {
+            Assert.Empty(_server.Drafts.Messages);
+            Assert.True((await _database.Drafts.GetAsync(id))!.NeedsUpload);
+            return;
+        }
         Assert.Equal("Second", Assert.Single(_server.Drafts.Messages.Values).Message.Subject);
 
-        // Without UIDPLUS the new copy shows up with the next sync instead
+
         var local = await ListLocalDraftsFolderAsync();
-        Assert.Equal(supportsUidPlus ? 1 : 0, local.Count);
+        Assert.Single(local);
     }
 
     [Fact]
@@ -233,6 +239,21 @@ public sealed class MailDraftServiceTests
         return new OutgoingMailMessage(_account.EmailAddress, [new EmailAddress("friend@example.com")], [], [], subject, "Body");
     }
 
+    [Fact]
+    public async Task ForeignDraft_ReusedUidIsNotDeletedAfterFolderReset()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var uid = _server.Drafts.Add(null, Outgoing("Foreign"));
+        var message = await AddLocalCopyAsync(uid, null);
+        var draft = await service.OpenFromMessageAsync(message.Id);
+        await _database.Folders.SetSyncStateAsync(_draftsFolder.Id, new(2, null));
+        await service.SaveAsync(Content(draft!.Id, subject: "Edited"));
+        Assert.False(await service.TryPushAsync(draft.Id));
+        Assert.True((await _database.Drafts.GetAsync(draft.Id))!.NeedsUpload);
+        Assert.Equal("Foreign", Assert.Single(_server.Drafts.Messages.Values).Message.Subject);
+    }
+
     private async Task<MailMessage> AddLocalCopyAsync(uint uid, Guid? draftId)
     {
         var draft = _server.Drafts.Messages[uid];
@@ -252,7 +273,7 @@ public sealed class MailDraftServiceTests
             draft.Message.BodyText,
             null,
             draft.Message.To,
-            DraftId: draftId);
+            DraftId: draftId, UidValidity: 1);
         await _database.Messages.AddAsync(message);
         return message;
     }
@@ -285,6 +306,7 @@ public sealed class MailDraftServiceTests
         if (withDraftsFolder)
         {
             await _database.Folders.AddAsync(_draftsFolder);
+            await _database.Folders.SetSyncStateAsync(_draftsFolder.Id, new(1, null));
         }
     }
 }

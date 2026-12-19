@@ -49,12 +49,15 @@ public sealed class PublicWebTests : IDisposable
     [Fact]
     public async Task RemoteImageService_FetchesImagesAndRefusesPagesAndHugeFiles()
     {
-        using var images = new RemoteImageService(LoopbackClient(followRedirects: true));
+        using var images = new RemoteImageService(new HttpClient(new HttpsToLocal(_baseUrl, LoopbackHandler())));
+        Assert.Null(await images.FetchAsync($"{_baseUrl}/logo.png"));
+        Assert.Empty(_requests);
+        Assert.Null(await images.FetchAsync("https://example.com/wrong.png"));
 
-        Assert.Equal(Encoding.ASCII.GetBytes("PNGDATA"), await images.FetchAsync($"{_baseUrl}/logo.png"));
-        Assert.Null(await images.FetchAsync($"{_baseUrl}/page.html"));
-        Assert.Null(await images.FetchAsync($"{_baseUrl}/huge.png"));
-        Assert.Null(await images.FetchAsync($"{_baseUrl}/missing.png"));
+        Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, await images.FetchAsync("https://example.com/logo.png"));
+        Assert.Null(await images.FetchAsync("https://example.com/page.html"));
+        Assert.Null(await images.FetchAsync("https://example.com/huge.png"));
+        Assert.Null(await images.FetchAsync("https://example.com/missing.png"));
         Assert.Null(await images.FetchAsync("file:///etc/passwd"));
         Assert.All(_requests, request => Assert.Null(request.Cookie));
     }
@@ -143,8 +146,11 @@ public sealed class PublicWebTests : IDisposable
             var response = context.Response;
             switch (context.Request.Url!.AbsolutePath)
             {
+                case "/wrong.png":
+                    await Write(response, "image/png", "wrong type"u8.ToArray());
+                    break;
                 case "/logo.png":
-                    await Write(response, "image/png", Encoding.ASCII.GetBytes("PNGDATA"));
+                    await Write(response, "image/png", new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
                     break;
                 case "/page.html":
                     await Write(response, "text/html", Encoding.ASCII.GetBytes("<html>"));

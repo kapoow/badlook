@@ -39,6 +39,8 @@ internal sealed class FakeMailServer : IMailServerConnector
     /// </summary>
     public bool SupportsCreateSpecialUse { get; set; }
 
+    public string? FailedFolder { get; set; }
+
     public bool FailMoves { get; set; }
 
     private uint _nextMovedUid = 500;
@@ -64,6 +66,7 @@ internal sealed class FakeMailServer : IMailServerConnector
 
     public List<(string FolderFullName, byte[] RawMessage, bool IsRead)> AppendedMessages { get; } = [];
 
+    public bool CancelAppend { get; set; }
     public bool FailAppend { get; set; }
 
     /// <summary>
@@ -165,11 +168,20 @@ internal sealed class FakeMailServer : IMailServerConnector
                 [new RemoteMailFolder(inbox.Name, inbox.FullName, inbox.Role), .. server.ExtraFolders]);
         }
 
+        private void CheckGeneration(string name, uint expected)
+        {
+            var actual = name == server.Inbox.FullName ? server.Inbox.UidValidity : 1u;
+            if (expected == 0 || expected != actual)
+                throw new InvalidOperationException("Folder generation changed.");
+        }
+
         public Task<RemoteFolderState?> GetFolderStateAsync(
             string folderFullName,
             MailFolderSyncState? since,
             CancellationToken cancellationToken = default)
         {
+            if (server.FailedFolder == folderFullName)
+                throw new IOException("Folder unavailable");
             // Extra folders only hold what was moved into them
             if (folderFullName != server.Inbox.FullName)
             {
@@ -198,11 +210,12 @@ internal sealed class FakeMailServer : IMailServerConnector
         }
 
         public async IAsyncEnumerable<RemoteMailMessage> FetchMessagesAsync(
-            string folderFullName,
+            string folderFullName, uint expectedValidity,
             IReadOnlyCollection<uint> uids,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default,
-            uint? manualDownloadUidValidity = null)
+            bool manual = false)
         {
+            CheckGeneration(folderFullName, expectedValidity);
             if (folderFullName == FakeDraftsFolder.FullName)
             {
                 foreach (var draft in uids
@@ -234,16 +247,17 @@ internal sealed class FakeMailServer : IMailServerConnector
 
             await Task.CompletedTask;
             foreach (var item in messages)
-                yield return manualDownloadUidValidity == null && server.Deferred.Contains(item.Uid)
+                yield return !manual && server.Deferred.Contains(item.Uid)
                     ? item with { BodyText = null, HasAttachments = false, Attachments = null, Download = MessageDownload.Deferred }
                     : item;
         }
 
         public Task<IReadOnlyList<MailingListHeaders>> FetchListHeadersAsync(
-            string folderFullName,
+            string folderFullName, uint expectedValidity,
             IReadOnlyCollection<uint> uids,
             CancellationToken cancellationToken = default)
         {
+            CheckGeneration(folderFullName, expectedValidity);
             server.ListHeaderFetches.Add(uids);
             return Task.FromResult<IReadOnlyList<MailingListHeaders>>(uids
                 .Where(server.Inbox.Messages.ContainsKey)
@@ -253,6 +267,7 @@ internal sealed class FakeMailServer : IMailServerConnector
 
         public Task AppendAsync(string folderFullName, byte[] rawMessage, bool isRead, CancellationToken cancellationToken = default)
         {
+            if (server.CancelAppend) throw new OperationCanceledException();
             if (server.FailAppend)
                 throw new IOException("Append failed");
 
@@ -260,8 +275,9 @@ internal sealed class FakeMailServer : IMailServerConnector
             return Task.CompletedTask;
         }
 
-        public Task SetReadStateAsync(string folderFullName, uint uid, bool isRead, CancellationToken cancellationToken = default)
+        public Task SetReadStateAsync(string folderFullName, uint expectedValidity, uint uid, bool isRead, CancellationToken cancellationToken = default)
         {
+            CheckGeneration(folderFullName, expectedValidity);
             server.SetFlagCalls++;
             if (server.FailSetFlags)
                 throw new IOException("STORE failed");
@@ -271,8 +287,9 @@ internal sealed class FakeMailServer : IMailServerConnector
             return Task.CompletedTask;
         }
 
-        public Task<MessageMoveResult> MoveAsync(string sourceFolderFullName, uint uid, string targetFolderFullName, CancellationToken cancellationToken = default)
+        public Task<MessageMoveResult> MoveAsync(string sourceFolderFullName, uint expectedValidity, uint uid, string targetFolderFullName, CancellationToken cancellationToken = default)
         {
+            CheckGeneration(sourceFolderFullName, expectedValidity);
             if (server.FailMoves)
                 throw new IOException("MOVE failed");
 
@@ -282,11 +299,13 @@ internal sealed class FakeMailServer : IMailServerConnector
             server.Inbox.Delete(uid);
             var newUid = server._nextMovedUid++;
             server.Moved.Add((targetFolderFullName, uid, newUid));
-            return Task.FromResult(new MessageMoveResult(true, server.SupportsUidPlus ? newUid : null));
+            return Task.FromResult(new MessageMoveResult(true, server.SupportsUidPlus ? newUid : null, 1));
         }
 
-        public Task<bool> DeleteMessageAsync(string folderFullName, uint uid, CancellationToken cancellationToken = default)
+        public Task<bool> DeleteMessageAsync(string folderFullName, uint expectedValidity, uint uid, CancellationToken cancellationToken = default)
         {
+            CheckGeneration(folderFullName, expectedValidity);
+            if (!server.SupportsUidPlus) throw new NotSupportedException();
             var found = server.Inbox.Messages.ContainsKey(uid);
             server.Inbox.Delete(uid);
             server.DeletedForGood.Add(uid);
@@ -302,12 +321,15 @@ internal sealed class FakeMailServer : IMailServerConnector
         }
 
         public Task<DraftSaveResult> SaveDraftAsync(
-            string folderFullName,
+            string folderFullName, uint expectedValidity,
             OutgoingMailMessage message,
             Guid draftId,
             uint? replacesUid,
             CancellationToken cancellationToken = default)
         {
+            CheckGeneration(folderFullName, expectedValidity);
+            if (!server.SupportsUidPlus)
+                throw new NotSupportedException("No targeted cleanup");
             var drafts = server.Drafts.Messages;
             var uid = server.Drafts.Add(draftId, message);
             var removed = drafts.Values
@@ -320,11 +342,14 @@ internal sealed class FakeMailServer : IMailServerConnector
         }
 
         public Task<IReadOnlyList<uint>> DeleteDraftAsync(
-            string folderFullName,
+            string folderFullName, uint expectedValidity,
             Guid draftId,
             uint? uid,
             CancellationToken cancellationToken = default)
         {
+            CheckGeneration(folderFullName, expectedValidity);
+            if (!server.SupportsUidPlus)
+                throw new NotSupportedException("No targeted cleanup");
             var drafts = server.Drafts.Messages;
             var removed = drafts.Values
                 .Where(draft => draft.DraftId == draftId || draft.Uid == uid)

@@ -10,10 +10,6 @@ namespace Badlook.Sync;
 /// </summary>
 public sealed class MailFlagService
 {
-    // A change the server keeps rejecting is dropped after this many tries; the next sync
-    // then brings the server's state back, instead of retrying forever.
-    private const int MaxAttempts = 20;
-
     private readonly IAccountRepository _accountRepository;
     private readonly IMailFolderRepository _folderRepository;
     private readonly IMailMessageRepository _messageRepository;
@@ -90,20 +86,26 @@ public sealed class MailFlagService
     /// Pushes every queued change for the account over an open connection.
     /// Returns how many changes are still queued afterwards.
     /// </summary>
-    public async Task<int> PushPendingAsync(
+    public async Task<PendingPushResult> PushPendingAsync(
         MailAccount account,
         IMailServerConnection connection,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool retryPaused = false)
     {
         var changes = await _pendingChanges.ListByAccountAsync(account.Id, cancellationToken);
         if (changes.Count == 0)
-            return 0;
+            return default;
 
         Console.WriteLine($"Pushing {changes.Count} queued flag change(s) for the account");
 
         var remaining = 0;
+        var paused = 0;
         foreach (var change in changes)
         {
+            if (change.Attempts >= PendingPushResult.AttemptLimit && !retryPaused)
+            {
+                paused++;
+                continue;
+            }
             try
             {
                 if (!await PushAsync(change, connection, cancellationToken))
@@ -114,14 +116,12 @@ public sealed class MailFlagService
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Console.WriteLine($"  Queued flag change for UID {change.ImapUid} failed: {ex.GetType().Name}");
-                if (!await DropIfExhaustedAsync(change, ex.GetType().Name, cancellationToken))
-                {
-                    remaining++;
-                }
+                await TryRecordFailureAsync(change, ex.GetType().Name);
+                remaining++;
             }
         }
 
-        return remaining;
+        return new PendingPushResult(remaining, paused);
     }
 
     private async Task<bool> PushAsync(
@@ -140,7 +140,7 @@ public sealed class MailFlagService
         switch (change.Flag)
         {
             case MessageFlagKind.Seen:
-                await connection.SetReadStateAsync(folder.FullName, change.ImapUid, change.Value, cancellationToken);
+                await connection.SetReadStateAsync(folder.FullName, change.UidValidity, change.ImapUid, change.Value, cancellationToken);
                 break;
             default:
                 Console.WriteLine($"  Dropping queued change for unsupported flag {change.Flag}");
@@ -150,29 +150,6 @@ public sealed class MailFlagService
 
         await _pendingChanges.CompleteAsync(change, cancellationToken);
         return true;
-    }
-
-    private async Task<bool> DropIfExhaustedAsync(PendingFlagChange change, string error, CancellationToken cancellationToken)
-    {
-        if (change.Attempts + 1 >= MaxAttempts)
-        {
-            Console.WriteLine($"  Giving up on flag change for UID {change.ImapUid} after {MaxAttempts} attempts");
-            await _pendingChanges.DeleteAsync(change, cancellationToken);
-
-            // Sync skipped this message's server flags while the change was queued, and a
-            // CONDSTORE changes-only sync would not send them again. Forget the modseq so the
-            // next sync fetches the folder's full flag list and restores the server's state.
-            var syncState = await _folderRepository.GetSyncStateAsync(change.FolderId, cancellationToken);
-            if (syncState != null)
-            {
-                await _folderRepository.SetSyncStateAsync(change.FolderId, syncState with { HighestModSeq = null }, cancellationToken);
-            }
-
-            return true;
-        }
-
-        await _pendingChanges.RecordFailureAsync(change, error, cancellationToken);
-        return false;
     }
 
     private async Task TryRecordFailureAsync(PendingFlagChange change, string error)

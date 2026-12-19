@@ -40,16 +40,23 @@ public sealed class ApplicationBootstrapper
     {
         var settings = await _settingsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
         WarnAboutMovedEnvironmentSettings();
+        OpenedAttachments.Clean(_databasePath);
 
         var database = new LocalMailDatabase(_databasePath);
         await database.InitializeAsync(cancellationToken).ConfigureAwait(false);
 
+#if DEBUG
         var certificatePolicy = CertificatePolicyFromEnvironment();
+#else
+        var certificatePolicy = ServerCertificatePolicy.Default;
+#endif
         var connector = new ImapMailServerConnector(certificatePolicy);
         var sender = new SmtpMailSender(certificatePolicy);
         var credentialStore = _credentialStore;
         var accountSetup = new AccountSetupService(database.Accounts, credentialStore, connector, sender);
+#if DEBUG
         settings = await ImportEnvironmentAccountsOnceAsync(accountSetup, settings, cancellationToken).ConfigureAwait(false);
+#endif
 
         var flagService = new MailFlagService(
             database.Accounts,

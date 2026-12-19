@@ -34,10 +34,11 @@ public static class MailComposer
         // Replying to something we sent goes back to its recipients, not to ourselves
         IReadOnlyList<EmailAddress> to = isOwnMessage && original.To is { Count: > 0 }
             ? original.To
-            : original.ReplyTo is { Count: > 0 } ? original.ReplyTo : [original.From];
+            : original.ReplyTo is { Count: > 0 } ? original.ReplyTo
+            : original.From.IsUnknownSender ? [] : [original.From];
 
         var cc = new List<EmailAddress>();
-        if (replyAll)
+        if (replyAll && to.Count > 0)
         {
             var others = isOwnMessage
                 ? original.Cc ?? []
@@ -131,7 +132,7 @@ public static class MailComposer
     {
         return string.IsNullOrWhiteSpace(message.BodyHtml)
             ? MailHtml.FromText(GetPlainTextBody(message))
-            : MailHtml.ExtractBody(message.BodyHtml);
+            : RemoteContent.PrepareForQuote(MailHtml.ExtractBody(message.BodyHtml));
     }
 
     // Room to write above a quoted message, where the cursor starts

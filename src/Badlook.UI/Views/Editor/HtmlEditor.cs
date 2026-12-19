@@ -37,7 +37,10 @@ public sealed class HtmlEditor : Decorator
 
     private WebView? _webView;
     private TextBox? _plainText;
-    private volatile bool _pageLoaded;
+    internal static readonly Uri EditorPage = new(Path.Combine(AppContext.BaseDirectory, "Editor", "editor.html"));
+
+    internal static bool IsEditorPage(Uri? uri) =>
+        uri is { IsAbsoluteUri: true, IsFile: true } && uri.AbsoluteUri == EditorPage.AbsoluteUri;
     private bool _ready;
     private bool _focusWhenReady;
     private bool _hasNativeFocus;
@@ -210,7 +213,6 @@ public sealed class HtmlEditor : Decorator
         _webView = null;
         _plainText = null;
         _ready = false;
-        _pageLoaded = false;
         _hasNativeFocus = false;
         _shown = null;
         Child = null;
@@ -245,6 +247,7 @@ public sealed class HtmlEditor : Decorator
     {
         WebView webView = OperatingSystem.IsWindows() ? new WindowsEditorWebView() : new WebView();
         _webView = webView;
+        var navigating = false;
 
         // On Linux page messages arrive on the GTK thread
         webView.WebMessageReceived += (_, e) =>
@@ -252,7 +255,7 @@ public sealed class HtmlEditor : Decorator
             var raw = e.Message ?? e.Json;
             Dispatcher.UIThread.Post(() =>
             {
-                if (_webView == webView)
+                if (_webView == webView && navigating && IsEditorPage(webView.CurrentUrl))
                 {
                     OnPageMessage(raw);
                 }
@@ -260,7 +263,11 @@ public sealed class HtmlEditor : Decorator
         };
 
         // The page is the editor and nothing else: no reloads, link clicks or dropped files replace it
-        webView.NavigationStarted += (_, e) => e.Cancel = _pageLoaded;
+        webView.NavigationStarted += (_, e) =>
+        {
+            e.Cancel = navigating || e.IsRedirected || !IsEditorPage(e.Uri);
+            if (!e.Cancel) navigating = true;
+        };
         webView.NewWindowRequested += (_, e) => e.Handled = true;
 
         Child = webView;
@@ -274,7 +281,7 @@ public sealed class HtmlEditor : Decorator
                 return;
 
             webView.IsDevToolsEnabled = false;
-            webView.Navigate(new Uri(Path.Combine(AppContext.BaseDirectory, "Editor", "editor.html")));
+            webView.Navigate(EditorPage);
         }
         catch (Exception ex)
         {
@@ -307,12 +314,19 @@ public sealed class HtmlEditor : Decorator
             return;
         }
 
-        switch (message.GetProperty("type").GetString())
+        if (message.ValueKind != JsonValueKind.Object)
+            return;
+        string? Text(string name) => message.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        bool Flag(string name) => message.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+        var type = Text("type");
+        if (!_ready && type != "ready") return;
+
+        switch (type)
         {
-            case "ready":
+            case "ready" when !_ready:
                 _ready = true;
                 ApplyTheme();
-                _pageLoaded = true;
                 if (_webView != null && _webView.TryGetViewHandle(out var handle))
                 {
                     LinuxWebKit.EnableSpellChecking(handle.Handle);
@@ -328,23 +342,23 @@ public sealed class HtmlEditor : Decorator
 
                 break;
             case "changed":
-                OnPageChanged(message.GetProperty("html").GetString() ?? string.Empty);
+                if (Text("html") is { } html) OnPageChanged(html);
                 break;
             case "format":
                 FormatChanged?.Invoke(this, new EditorFormat(
-                    message.GetProperty("bold").GetBoolean(),
-                    message.GetProperty("italic").GetBoolean(),
-                    message.GetProperty("underline").GetBoolean(),
-                    message.GetProperty("unorderedList").GetBoolean(),
-                    message.GetProperty("orderedList").GetBoolean(),
-                    message.GetProperty("link").GetBoolean()));
+                    Flag("bold"),
+                    Flag("italic"),
+                    Flag("underline"),
+                    Flag("unorderedList"),
+                    Flag("orderedList"),
+                    Flag("link")));
                 break;
             case "focus":
                 SetNativeFocus(true, force: OperatingSystem.IsLinux());
                 EditorFocused?.Invoke(this, EventArgs.Empty);
                 break;
             case "shortcut":
-                var key = message.GetProperty("key").GetString();
+                var key = Text("key");
                 (key == "send" ? SendRequested : key == "escape" ? EscapePressed : null)?.Invoke(this, EventArgs.Empty);
                 break;
         }
@@ -438,7 +452,7 @@ public sealed class HtmlEditor : Decorator
     private async Task<string?> RunAsync(string script)
     {
         var webView = _webView;
-        if (webView == null || !_ready)
+        if (webView == null || !_ready || !IsEditorPage(webView.CurrentUrl))
             return null;
 
         try

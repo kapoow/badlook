@@ -92,7 +92,8 @@ public sealed class MailHtmlViewTests : IDisposable
             <div style="background-image: url({_baseUrl}/background.png); width: 50px; height: 50px">x</div>
             <img src="file:///etc/passwd">
             """;
-        using var service = new RemoteImageService(PublicWebClient.Create(followRedirects: true, TimeSpan.FromSeconds(5), IPAddress.IsLoopback));
+        html = html.Replace(_baseUrl, "https://images.example.com");
+        using var service = new RemoteImageService(new HttpClient(new LocalImages(_baseUrl)));
 
         Render(() => new MailHtmlView { Html = html, ImageService = service });
         Assert.Empty(_requests);
@@ -113,6 +114,16 @@ public sealed class MailHtmlViewTests : IDisposable
         Render(() => new MailHtmlView { Html = html, ImageService = service, AllowRemoteImages = true });
 
         Assert.Empty(_requests);
+    }
+
+    private sealed class LocalImages(string baseUrl)
+        : DelegatingHandler(PublicWebClient.CreateHandler(false, IPAddress.IsLoopback))
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            request.RequestUri = new Uri(baseUrl + request.RequestUri!.PathAndQuery);
+            return base.SendAsync(request, token);
+        }
     }
 
     public void Dispose()

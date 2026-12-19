@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -198,17 +199,28 @@ public partial class ComposerView : UserControl
                 AllowMultiple = true,
             });
 
+            if (files.Count > AttachmentFiles.DraftCountLimit - composer.Attachments.Count)
+                throw new InvalidDataException();
+            var remaining = AttachmentFiles.DraftLimit - composer.AttachmentBytes;
             var attachments = new List<AttachmentData>();
             foreach (var file in files)
             {
                 // Copied in now, so the draft doesn't depend on the file staying where it is
                 await using var stream = await file.OpenReadAsync();
-                using var memory = new MemoryStream();
-                await stream.CopyToAsync(memory);
-                attachments.Add(new AttachmentData(Guid.NewGuid(), file.Name, string.Empty, memory.ToArray()));
+                var content = await AttachmentFiles.ReadForDraftAsync(stream, remaining);
+                remaining -= content.LongLength;
+                attachments.Add(new AttachmentData(Guid.NewGuid(), file.Name, string.Empty, content));
             }
 
+            if (composer.IsSending || Composer != composer) return;
+            if (attachments.Count > AttachmentFiles.DraftCountLimit - composer.Attachments.Count ||
+                AttachmentFiles.DraftLimit < composer.AttachmentBytes + attachments.Sum(a => a.Size))
+                throw new InvalidDataException();
             composer.AddAttachments(attachments);
+        }
+        catch (InvalidDataException)
+        {
+            composer.Error = "Attachments are limited to 100 files and 40 MiB per draft.";
         }
         catch (Exception ex)
         {

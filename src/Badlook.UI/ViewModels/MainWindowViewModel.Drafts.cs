@@ -119,13 +119,19 @@ public partial class MainWindowViewModel
             return;
 
         await composer.FlushEditorAsync();
+        if (!composer.HasContent)
+        {
+            RemoveComposer(composer);
+            return;
+        }
+
+        if (_draftService is not { } service || !await SaveLocallyAsync(composer) || composer.HasUnsavedChanges)
+        {
+            composer.Error = "Draft still open. Check local storage and try saving again.";
+            return;
+        }
+        if (composer.IsSending || !Composers.Contains(composer)) return;
         RemoveComposer(composer);
-        if (!composer.HasContent || _draftService is not { } service)
-            return;
-
-        if (!await SaveLocallyAsync(composer))
-            return;
-
         await RunDraftStoreAsync(() => service.CloseAsync(composer.DraftId));
         StatusText = "Draft saved";
         _ = PushDraftAsync(composer.DraftId, composer.FromAccount?.Id);
@@ -252,17 +258,24 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Saves what is still unsaved in open drafts, locally. Called when the app exits.
     /// </summary>
-    private async Task SaveOpenDraftsAsync()
+    private async Task<bool> SaveOpenDraftsAsync()
     {
         foreach (var composer in Composers.ToList())
         {
             // The editor reports typing with a delay; get the last of it before deciding what to save
             await composer.FlushEditorAsync();
-            if (composer.HasUnsavedChanges)
+            if (composer.IsSending)
             {
-                await SaveLocallyAsync(composer);
+                StatusText = "Wait for sending to finish before closing Badlook.";
+                return false;
+            }
+            if (composer.HasUnsavedChanges && !await SaveLocallyAsync(composer))
+            {
+                StatusText = composer.Error = "Unsaved draft. Check the sender and local storage, then retry or discard.";
+                return false;
             }
         }
+        return !Composers.Any(c => c.HasUnsavedChanges || c.IsSending);
     }
 
     private async Task PushDraftAsync(Guid draftId, Guid? accountId)

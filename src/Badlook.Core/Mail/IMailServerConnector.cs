@@ -39,16 +39,16 @@ public interface IMailServerConnection : IAsyncDisposable
     /// and exactly one UID. Oversized messages return a metadata-only record.
     /// </summary>
     IAsyncEnumerable<RemoteMailMessage> FetchMessagesAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         IReadOnlyCollection<uint> uids,
         CancellationToken cancellationToken = default,
-        uint? manualDownloadUidValidity = null);
+        bool manual = false);
 
     /// <summary>
     /// Fetches only the mailing-list headers of the given messages (for messages cached before they were stored).
     /// </summary>
     Task<IReadOnlyList<MailingListHeaders>> FetchListHeadersAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         IReadOnlyCollection<uint> uids,
         CancellationToken cancellationToken = default);
 
@@ -62,7 +62,7 @@ public interface IMailServerConnection : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     Task SetReadStateAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         uint uid,
         bool isRead,
         CancellationToken cancellationToken = default);
@@ -72,7 +72,7 @@ public interface IMailServerConnection : IAsyncDisposable
     /// then removes older copies of the same draft and the message <paramref name="replacesUid"/>.
     /// </summary>
     Task<DraftSaveResult> SaveDraftAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         OutgoingMailMessage message,
         Guid draftId,
         uint? replacesUid,
@@ -82,7 +82,7 @@ public interface IMailServerConnection : IAsyncDisposable
     /// Moves a message to another folder (IMAP MOVE, or copy and delete where MOVE is missing).
     /// </summary>
     Task<MessageMoveResult> MoveAsync(
-        string sourceFolderFullName,
+        string sourceFolderFullName, uint expectedValidity,
         uint uid,
         string targetFolderFullName,
         CancellationToken cancellationToken = default);
@@ -90,7 +90,7 @@ public interface IMailServerConnection : IAsyncDisposable
     /// <summary>
     /// Deletes a message for good. Returns false if it was already gone.
     /// </summary>
-    Task<bool> DeleteMessageAsync(string folderFullName, uint uid, CancellationToken cancellationToken = default);
+    Task<bool> DeleteMessageAsync(string folderFullName, uint expectedValidity, uint uid, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Creates and subscribes a folder at the top of the account's folders (marking its role where the
@@ -103,7 +103,7 @@ public interface IMailServerConnection : IAsyncDisposable
     /// Returns the UIDs removed.
     /// </summary>
     Task<IReadOnlyList<uint>> DeleteDraftAsync(
-        string folderFullName,
+        string folderFullName, uint expectedValidity,
         Guid draftId,
         uint? uid,
         CancellationToken cancellationToken = default);

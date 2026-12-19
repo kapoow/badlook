@@ -90,6 +90,7 @@ public sealed class ComposerViewModel : ViewModelBase
         None,
         Discard,
         DiscardUnsendable,
+        Resend,
     }
 
     public Guid DraftId { get; }
@@ -304,11 +305,18 @@ public sealed class ComposerViewModel : ViewModelBase
 
     public bool IsConfirming => _confirming != ConfirmKind.None;
 
-    public string ConfirmText => _confirming == ConfirmKind.DiscardUnsendable
+    internal bool SubmissionUncertain { get; set; }
+
+    internal void ConfirmResend() => ShowConfirm(ConfirmKind.Resend);
+
+    public string ConfirmText => _confirming == ConfirmKind.Resend
+        ? "Delivery is uncertain. Sending again may create a duplicate. Send again?"
+        : _confirming == ConfirmKind.DiscardUnsendable
         ? "Choose an account to keep this draft, or discard it."
         : "Delete this draft? This can't be undone.";
 
-    public string ConfirmButtonText => _confirming == ConfirmKind.DiscardUnsendable ? "Discard" : "Delete";
+    public string ConfirmButtonText => _confirming == ConfirmKind.Resend ? "Send again"
+        : _confirming == ConfirmKind.DiscardUnsendable ? "Discard" : "Delete";
 
     /// <summary>
     /// Edits not saved to the local store yet.
@@ -456,7 +464,11 @@ public sealed class ComposerViewModel : ViewModelBase
 
     private async Task ConfirmAsync()
     {
+        var kind = Confirming;
         Confirming = ConfirmKind.None;
-        await _owner.DiscardDraftAsync(this);
+        if (kind == ConfirmKind.Resend)
+            await _owner.SendDraftAsync(this, confirmedRetry: true);
+        else if (kind is ConfirmKind.Discard or ConfirmKind.DiscardUnsendable)
+            await _owner.DiscardDraftAsync(this);
     }
 }

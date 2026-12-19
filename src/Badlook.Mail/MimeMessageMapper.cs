@@ -30,9 +30,8 @@ internal static class MimeMessageMapper
         if (html?.Length > 2_000_000 || text?.Length > 2_000_000)
             throw new InvalidDataException("Message body too large to display.");
         var from = mimeMessage.From.Mailboxes.FirstOrDefault();
-        var fromAddress = from != null
-            ? new EmailAddress(from.Address, from.Name)
-            : new EmailAddress("unknown@unknown.com", "Unknown");
+        var fromAddress = EmailAddress.TryCreate(from?.Address, from?.Name, out var sender)
+            ? sender : EmailAddress.UnknownSender;
 
         return new RemoteMailMessage(
             uid,

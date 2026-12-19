@@ -35,7 +35,7 @@ internal static class MailServerErrors
             SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain } => new(
                 MailServerErrorKind.HostNotFound, $"The server {host} could not be found.", ex),
             SocketException or IOException or ServiceNotConnectedException or ProtocolException => new(
-                MailServerErrorKind.ConnectionFailed, $"Could not connect to {host}:{port}: {ex.Message}", ex),
+                MailServerErrorKind.ConnectionFailed, $"Could not connect to {host}:{port}. Check the server settings and connection.", ex),
             NotSupportedException when ex.Message.Contains("STARTTLS", StringComparison.OrdinalIgnoreCase) => new(
                 MailServerErrorKind.SecurityFailed, $"{host}:{port} doesn't offer STARTTLS. Try SSL/TLS instead.", ex),
             _ => null,

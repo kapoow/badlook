@@ -52,6 +52,16 @@ public sealed class MailSendServiceTests
     }
 
     [Fact]
+    public async Task Send_CancellationDuringArchive_DoesNotUndoAcceptance()
+    {
+        await InitializeAsync(withSentFolder: true);
+        _server.CancelAppend = true;
+        var result = await CreateService().SendAsync(_account.Id, CreateMessage());
+        Assert.False(result.SavedToSentFolder);
+        Assert.Single(_sender.Sent);
+    }
+
+    [Fact]
     public async Task Send_WhenSmtpFails_ThrowsAndSavesNothing()
     {
         await InitializeAsync(withSentFolder: true);

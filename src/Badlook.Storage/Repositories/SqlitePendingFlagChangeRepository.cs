@@ -141,7 +141,8 @@ public sealed class SqlitePendingFlagChangeRepository : SqliteRepositoryBase, IP
             (MessageFlagKind)reader.GetInt32(reader.GetOrdinal("flag")),
             GetBoolean(reader, "value"),
             reader.GetInt32(reader.GetOrdinal("attempts")),
-            reader.IsDBNull(lastErrorOrdinal) ? null : reader.GetString(lastErrorOrdinal));
+            reader.IsDBNull(lastErrorOrdinal) ? null : reader.GetString(lastErrorOrdinal),
+            checked((uint)reader.GetInt64(reader.GetOrdinal("uid_validity"))));
     }
 
     // Message location comes from the messages table, so it stays current
@@ -151,6 +152,7 @@ public sealed class SqlitePendingFlagChangeRepository : SqliteRepositoryBase, IP
             messages.account_id,
             messages.folder_id,
             messages.imap_uid,
+            messages.uid_validity,
             pending_flag_changes.flag,
             pending_flag_changes.value,
             pending_flag_changes.attempts,

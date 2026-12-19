@@ -33,7 +33,8 @@ public sealed record Draft(
     uint? ReplacesUid,
     bool IsDeleted,
     DateTimeOffset UpdatedAt,
-    string? BodyHtml = null)
+    string? BodyHtml = null,
+    uint ReplacesUidValidity = 0)
 {
     /// <summary>
     /// Header that tags every server copy of a draft with its id, so older copies can be found and replaced.

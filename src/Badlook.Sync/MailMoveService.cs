@@ -10,8 +10,6 @@ namespace Badlook.Sync;
 /// </summary>
 public sealed class MailMoveService
 {
-    // A move the server keeps rejecting is dropped after this many tries; the message then shows up again
-    private const int MaxAttempts = 20;
     private const string ArchiveFolderName = "Archive";
 
     private readonly IAccountRepository _accountRepository;
@@ -132,13 +130,19 @@ public sealed class MailMoveService
     /// Pushes the account's queued moves over an open connection (during sync, before folders are pulled).
     /// Returns how many are still queued.
     /// </summary>
-    public async Task<int> PushPendingAsync(MailAccount account, IMailServerConnection connection, CancellationToken cancellationToken = default)
+    public async Task<PendingPushResult> PushPendingAsync(MailAccount account, IMailServerConnection connection, CancellationToken cancellationToken = default, bool retryPaused = false)
     {
         var moves = await _pendingMoves.ListByAccountAsync(account.Id, cancellationToken);
         var remaining = 0;
+        var paused = 0;
 
         foreach (var move in moves)
         {
+            if (move.Attempts >= PendingPushResult.AttemptLimit && !retryPaused)
+            {
+                paused++;
+                continue;
+            }
             try
             {
                 await PushAsync(account, move, connection, cancellationToken);
@@ -146,14 +150,12 @@ public sealed class MailMoveService
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Console.WriteLine($"  Queued move of UID {move.ImapUid} failed: {ex.GetType().Name}");
-                if (await TryRecordFailureAsync(move, ex.GetType().Name))
-                {
-                    remaining++;
-                }
+                await TryRecordFailureAsync(move, ex.GetType().Name);
+                remaining++;
             }
         }
 
-        return remaining;
+        return new PendingPushResult(remaining, paused);
     }
 
     private async Task PushAsync(MailAccount account, PendingMessageMove move, IMailServerConnection connection, CancellationToken cancellationToken)
@@ -167,7 +169,7 @@ public sealed class MailMoveService
 
         if (move.Kind == MessageMoveKind.DeletePermanently)
         {
-            await connection.DeleteMessageAsync(source.FullName, move.ImapUid, cancellationToken);
+            await connection.DeleteMessageAsync(source.FullName, move.UidValidity, move.ImapUid, cancellationToken);
             await _messageRepository.DeleteAsync(move.MessageId, cancellationToken);
             return;
         }
@@ -175,15 +177,15 @@ public sealed class MailMoveService
         var target = move.TargetFolderId is { } targetId
             ? await _folderRepository.GetByIdAsync(targetId, cancellationToken)
             : await GetOrCreateRoleFolderAsync(account, move.TargetRole, connection, cancellationToken);
-        if (target == null)
+        if (target == null || target.AccountId != account.Id)
             throw new InvalidOperationException("The folder to move to is gone.");
 
-        var result = await connection.MoveAsync(source.FullName, move.ImapUid, target.FullName, cancellationToken);
-        if (result.Found && result.NewUid is { } newUid)
+        var result = await connection.MoveAsync(source.FullName, move.UidValidity, move.ImapUid, target.FullName, cancellationToken);
+        if (result.Found && result.NewUid is { } newUid && result.TargetUidValidity != 0)
         {
             // Keeps the stored content and attachments; no need to download it again
             await _pendingMoves.DeleteAsync(move.MessageId, cancellationToken);
-            await _messageRepository.MoveAsync(move.MessageId, target.Id, newUid, cancellationToken);
+            await _messageRepository.MoveAsync(move.MessageId, target.Id, newUid, result.TargetUidValidity, cancellationToken);
         }
         else
         {
@@ -223,27 +225,15 @@ public sealed class MailMoveService
                ?? await _folderRepository.GetByFullNameAsync(account.Id, created.FullName, cancellationToken);
     }
 
-    /// <summary>
-    /// Returns true while the move stays queued; false once it was dropped after too many failures.
-    /// </summary>
-    private async Task<bool> TryRecordFailureAsync(PendingMessageMove move, string error)
+    private async Task TryRecordFailureAsync(PendingMessageMove move, string error)
     {
         try
         {
-            if (move.Attempts + 1 >= MaxAttempts)
-            {
-                Console.WriteLine($"Giving up on moving message {move.MessageId}: request failed");
-                await _pendingMoves.DeleteAsync(move.MessageId);
-                return false;
-            }
-
             await _pendingMoves.RecordFailureAsync(move.MessageId, error);
-            return true;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Failed to record move failure: {ex.GetType().Name}");
-            return true;
         }
     }
 

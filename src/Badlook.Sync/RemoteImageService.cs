@@ -26,7 +26,7 @@ public sealed class RemoteImageService : IDisposable
     public async Task<byte[]?> FetchAsync(string source, CancellationToken cancellationToken = default,
         ImageDownloadBudget? budget = null)
     {
-        if (!RemoteContent.MayLoadRemoteImage(source))
+        if (!RemoteContent.MayLoadRemoteImage(source) || new Uri(source).Scheme != Uri.UriSchemeHttps)
             return null;
 
         await _concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -52,7 +52,9 @@ public sealed class RemoteImageService : IDisposable
                 return null;
 
             await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
-            return await ReadLimitedAsync(stream, deadline.Token, budget).ConfigureAwait(false);
+            var bytes = await ReadLimitedAsync(stream, deadline.Token, budget).ConfigureAwait(false);
+            return bytes != null && RasterImage.MediaType(bytes) is { } actual &&
+                   string.Equals(mediaType, actual, StringComparison.OrdinalIgnoreCase) ? bytes : null;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {

@@ -238,7 +238,7 @@ public sealed class MailSyncServiceTests
     }
 
     [Fact]
-    public async Task ChangeRejectedTooOften_IsDroppedAndServerStateComesBack()
+    public async Task ChangeRejectedTwentyTimes_RemainsQueuedAndCanRecover()
     {
         await InitializeAsync();
         _server.Inbox.Add(1);
@@ -254,14 +254,56 @@ public sealed class MailSyncServiceTests
         }
 
         _server.FailSetFlags = true;
-        var result = await SyncAsync(); // 20th failure: dropped
+        var result = await SyncAsync();
+        Assert.Equal(20, Assert.Single(await _database.PendingFlagChanges.ListByAccountAsync(_account.Id)).Attempts);
+        Assert.Equal(1, result.QueuedFlagChanges);
+        Assert.True((await ListInboxAsync())[1].IsRead);
+        _server.FailSetFlags = false;
+        Assert.Equal(1, (await SyncAsync()).PausedChanges);
+        Assert.False(_server.Inbox.Messages[1].IsRead);
+        var retried = await CreateSyncService(_server).SyncAllAccountsAsync(retryPaused: true);
+        Assert.Equal(0, retried.QueuedFlagChanges);
+        Assert.Equal(0, retried.PausedChanges);
+        Assert.True(_server.Inbox.Messages[1].IsRead);
+    }
 
-        // Dropping the change clears the folder's modseq checkpoint, so the same sync fetches
-        // the full flag list and brings back the server's state
-        Assert.Empty(await _database.PendingFlagChanges.ListByAccountAsync(_account.Id));
-        Assert.Equal(0, result.QueuedFlagChanges);
-        Assert.False((await ListInboxAsync())[1].IsRead);
-        Assert.Contains(null, _server.RequestedCheckpoints.Skip(1).Select(c => c?.HighestModSeq));
+    [Fact]
+    public async Task ReusedUid_NeverReceivesOldFlagsAndConflictSurvivesReopening()
+    {
+        await InitializeAsync();
+        _server.Inbox.Add(1);
+        await SyncAsync();
+        var original = (await ListInboxAsync())[1];
+        var flags = CreateFlagService(_server);
+        await flags.SetReadStateAsync(original.Id, true);
+        _server.Inbox.ResetUidValidity(2000, 1);
+        Assert.False(await flags.TryPushAsync(original.Id, MessageFlagKind.Seen));
+        var result = await SyncAsync();
+        Assert.False(result.Succeeded);
+        Assert.Equal(0, _server.SetFlagCalls);
+        Assert.False(_server.Inbox.Messages[1].IsRead);
+        Assert.NotEqual(original.Id, (await ListInboxAsync())[1].Id);
+        var reopened = new LocalMailDatabase(_database.DatabasePath);
+        var conflict = Assert.Single(await reopened.Messages.ListConflictsAsync(_account.Id));
+        Assert.Equal(MessageFlagKind.Seen, conflict.Flag);
+        Assert.True(conflict.Value);
+        await reopened.Messages.DismissConflictAsync(conflict.Id);
+        Assert.Empty((await SyncAsync()).Conflicts);
+    }
+
+    [Fact]
+    public async Task FolderError_ReportsPartialSyncAndStillChecksOtherFolders()
+    {
+        await InitializeAsync();
+        _server.ExtraFolders.Add(new RemoteMailFolder("Archive", "Archive", MailFolderRole.Archive));
+        _server.Inbox.Add(1);
+        _server.FailedFolder = "Archive";
+        var result = await SyncAsync();
+        Assert.False(result.Succeeded);
+        Assert.Contains("Archive", Assert.Single(result.FolderFailures));
+        Assert.Single(await ListInboxAsync());
+        _server.FailedFolder = null;
+        Assert.True((await SyncAsync()).Succeeded);
     }
 
     [Fact]
@@ -294,7 +336,7 @@ public sealed class MailSyncServiceTests
             CancellationToken cancellationToken = default)
         {
             if (account.Id == failingAccountId)
-                throw new InvalidOperationException("Authentication failed");
+                throw new MailServerException(MailServerErrorKind.AuthenticationFailed, "Authentication failed");
 
             return inner.ConnectAsync(account, credentials, cancellationToken);
         }
@@ -311,7 +353,9 @@ public sealed class MailSyncServiceTests
         await SyncAsync();
 
         var messages = await ListInboxAsync();
-        Assert.True(messages[1].MailingList!.IsOneClick);
+        Assert.False(messages[1].MailingList!.IsOneClick);
+        Assert.NotNull(messages[1].MailingList!.WebUrl);
+        Assert.NotNull(messages[1].ListUnsubscribePost);
         Assert.Equal(string.Empty, messages[2].ListUnsubscribe);
         Assert.Empty(_server.ListHeaderFetches);
     }

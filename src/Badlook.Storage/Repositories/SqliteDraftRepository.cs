@@ -202,11 +202,11 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
             INSERT INTO drafts (
                 id, account_id, to_text, cc_text, bcc_text, subject, body, body_html,
                 in_reply_to, references_header, source_key, is_open, revision, uploaded_revision,
-                uploaded_folder_id, replaces_folder_id, replaces_uid, is_deleted, updated_at)
+                uploaded_folder_id, replaces_folder_id, replaces_uid, replaces_uid_validity, is_deleted, updated_at)
             VALUES (
                 $id, $account_id, $to_text, $cc_text, $bcc_text, $subject, $body, $body_html,
                 $in_reply_to, $references_header, $source_key, $is_open, $revision, $uploaded_revision,
-                $uploaded_folder_id, $replaces_folder_id, $replaces_uid, $is_deleted, $updated_at);
+                $uploaded_folder_id, $replaces_folder_id, $replaces_uid, $replaces_uid_validity, $is_deleted, $updated_at);
             """;
         AddParameter(command, "$id", ToSqliteId(draft.Id));
         AddParameter(command, "$account_id", draft.AccountId is { } accountId ? ToSqliteId(accountId) : null);
@@ -224,6 +224,7 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
         AddParameter(command, "$uploaded_revision", draft.UploadedRevision);
         AddParameter(command, "$uploaded_folder_id", draft.UploadedFolderId is { } uploaded ? ToSqliteId(uploaded) : null);
         AddParameter(command, "$replaces_folder_id", draft.ReplacesFolderId is { } replaces ? ToSqliteId(replaces) : null);
+        AddParameter(command, "$replaces_uid_validity", (long)draft.ReplacesUidValidity);
         AddParameter(command, "$replaces_uid", draft.ReplacesUid is { } uid ? (long)uid : null);
         AddParameter(command, "$is_deleted", draft.IsDeleted ? 1 : 0);
         AddParameter(command, "$updated_at", draft.UpdatedAt.ToString("O", CultureInfo.InvariantCulture));
@@ -254,7 +255,7 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
             SET uploaded_revision = MAX(uploaded_revision, $revision),
                 uploaded_folder_id = $folder_id,
                 replaces_folder_id = NULL,
-                replaces_uid = NULL
+                replaces_uid = NULL, replaces_uid_validity = 0
             WHERE id = $id;
             """,
             id,
@@ -320,7 +321,8 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
                 reader.IsDBNull(reader.GetOrdinal("replaces_uid")) ? null : checked((uint)reader.GetInt64(reader.GetOrdinal("replaces_uid"))),
                 GetBoolean(reader, "is_deleted"),
                 DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("updated_at")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-                GetNullableString(reader, "body_html")));
+                GetNullableString(reader, "body_html"),
+                checked((uint)reader.GetInt64(reader.GetOrdinal("replaces_uid_validity")))));
         }
 
         return drafts;
@@ -341,7 +343,7 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
         SELECT
             id, account_id, to_text, cc_text, bcc_text, subject, body, body_html, in_reply_to, references_header,
             source_key, is_open, revision, uploaded_revision, uploaded_folder_id, replaces_folder_id,
-            replaces_uid, is_deleted, updated_at
+            replaces_uid, replaces_uid_validity, is_deleted, updated_at
         FROM drafts
         """;
 }

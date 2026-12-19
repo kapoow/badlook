@@ -61,6 +61,26 @@ public static class AttachmentFiles
     /// <summary>
     /// Many mail servers refuse messages above this.
     /// </summary>
+    public const long DraftLimit = 40L * 1024 * 1024;
+    public const int DraftCountLimit = 100;
+
+    internal static async Task<byte[]> ReadForDraftAsync(Stream source, long remaining)
+    {
+        if (remaining < 0 || (source.CanSeek && source.Length - source.Position > remaining))
+            throw new InvalidDataException();
+
+        using var output = new MemoryStream();
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var count = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining + 1)));
+            if (count == 0) return output.ToArray();
+            if (count > remaining) throw new InvalidDataException();
+            output.Write(buffer, 0, count);
+            remaining -= count;
+        }
+    }
+
     public const long LargeMessageBytes = 25L * 1024 * 1024;
 
     internal static Task MarkDownloadedAsync(string path) =>
@@ -86,9 +106,9 @@ public static class AttachmentFiles
         Path.GetExtension(name).ToLowerInvariant() switch
         {
             ".pdf" => bytes.StartsWith("%PDF-"u8),
-            ".png" => bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
-            ".jpg" or ".jpeg" => bytes.StartsWith(new byte[] { 255, 216, 255 }),
-            ".gif" => bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8),
+            ".png" => RasterImage.MediaType(bytes) == "image/png",
+            ".jpg" or ".jpeg" => RasterImage.MediaType(bytes) == "image/jpeg",
+            ".gif" => RasterImage.MediaType(bytes) == "image/gif",
             ".txt" => !bytes.Contains((byte)0),
             _ => false
         };

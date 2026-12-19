@@ -167,6 +167,7 @@ public sealed class AccountRowViewModel : ViewModelBase
 {
     private bool _isConfirmingRemove;
     private bool _isRemoving;
+    private string? _removeError;
 
     public AccountRowViewModel(MailAccount account, IBrush accountBrush, Func<AccountRowViewModel, Task> remove)
     {
@@ -177,7 +178,21 @@ public sealed class AccountRowViewModel : ViewModelBase
         ConfirmRemoveCommand = new AsyncRelayCommand(async () =>
         {
             IsRemoving = true;
-            await remove(this);
+            try
+            {
+                await remove(this);
+            }
+            catch (Exception ex)
+            {
+                _removeError = ex is CredentialStoreUnavailableException
+                    ? "Check the system credential store, unlock it and retry removal."
+                    : "Could not complete removal. Check local storage and retry.";
+                OnPropertyChanged(nameof(RemoveQuestion));
+            }
+            finally
+            {
+                IsRemoving = false;
+            }
         });
     }
 
@@ -195,7 +210,7 @@ public sealed class AccountRowViewModel : ViewModelBase
 
     public ICommand ConfirmRemoveCommand { get; }
 
-    public string RemoveQuestion => $"Remove {Name}? Its mail downloaded to this computer is deleted; nothing changes on the server.";
+    public string RemoveQuestion => _removeError ?? $"Remove {Name}? Its mail downloaded to this computer is deleted; nothing changes on the server.";
 
     public bool IsConfirmingRemove
     {

@@ -250,7 +250,9 @@ public sealed class SqliteRepositoryTests
         await messages.AddAsync(personal);
         await messages.AddAsync(legacy);
 
-        Assert.True((await messages.GetByIdAsync(newsletter.Id))!.MailingList!.IsOneClick);
+        Assert.False((await messages.GetByIdAsync(newsletter.Id))!.MailingList!.IsOneClick);
+        Assert.NotNull((await messages.GetByIdAsync(newsletter.Id))!.MailingList!.WebUrl);
+        Assert.NotNull((await messages.GetByIdAsync(newsletter.Id))!.ListUnsubscribePost);
         Assert.Null((await messages.GetByIdAsync(personal.Id))!.MailingList);
         Assert.Equal(new uint[] { 3 }, await messages.GetUidsWithoutListHeadersAsync(inbox.Id));
 

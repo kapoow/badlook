@@ -9,6 +9,33 @@ namespace Badlook.Sync.Tests;
 public sealed class DownloadLimitTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MissingSender_OnlyRepliesWithExplicitAnswerAddress(bool hasReplyAddress)
+    {
+        var mime = new MimeMessage { Body = new TextPart("plain") { Text = "Hello" } };
+        mime.To.Add(MailboxAddress.Parse("another@example.com"));
+        if (hasReplyAddress)
+            mime.ReplyTo.Add(MailboxAddress.Parse("reply@example.com"));
+        var remote = MimeMessageMapper.ToRemoteMessage(1, mime, false, false);
+        var original = RemoteMessageMapping.ToLocal(remote, Guid.NewGuid(), Guid.NewGuid());
+        var reply = MailComposer.CreateReply(original, new EmailAddress("me@example.com"), replyAll: true);
+        Assert.Equal(hasReplyAddress ? "reply@example.com" : "", reply.To);
+        if (!hasReplyAddress)
+            Assert.Empty(reply.Cc);
+    }
+
+    [Fact]
+    public void ImapWritesRequireKnownMatchingGenerationAndScopedExpunge()
+    {
+        Assert.Throws<InvalidOperationException>(() => ImapMailServerConnection.CheckGeneration(1, 0));
+        Assert.Throws<InvalidOperationException>(() => ImapMailServerConnection.CheckGeneration(2, 1));
+        ImapMailServerConnection.CheckGeneration(1, 1);
+        Assert.Throws<NotSupportedException>(() => ImapMailServerConnection.RequireTargetedExpunge(false));
+        ImapMailServerConnection.RequireTargetedExpunge(true);
+    }
+
+    [Theory]
     [InlineData(null, false, MessageDownload.Deferred)]
     [InlineData(ImapMailServerConnection.AutomaticLimit + 1, false, MessageDownload.Deferred)]
     [InlineData(ImapMailServerConnection.ManualLimit + 1, true, MessageDownload.Unavailable)]

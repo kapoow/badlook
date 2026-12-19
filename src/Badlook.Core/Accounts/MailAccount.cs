@@ -14,4 +14,11 @@ public sealed record MailAccount(
     string SmtpHost,
     int SmtpPort,
     bool SmtpUseSsl
-);
+)
+{
+    public bool HasSameServers(MailAccount other) =>
+        string.Equals(ImapHost, other.ImapHost, StringComparison.OrdinalIgnoreCase)
+        && ImapPort == other.ImapPort && ImapUseSsl == other.ImapUseSsl
+        && string.Equals(SmtpHost, other.SmtpHost, StringComparison.OrdinalIgnoreCase)
+        && SmtpPort == other.SmtpPort && SmtpUseSsl == other.SmtpUseSsl;
+}

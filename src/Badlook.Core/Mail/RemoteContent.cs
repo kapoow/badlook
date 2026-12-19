@@ -142,6 +142,25 @@ public static partial class RemoteContent
         };
     }
 
+    // A reply may be saved or sent before a native editor ever loads the draft.
+    private static readonly HtmlSanitizer QuoteSanitizer = CreateQuoteSanitizer();
+
+    internal static string PrepareForQuote(string html) => QuoteSanitizer.Sanitize(html);
+
+    private static HtmlSanitizer CreateQuoteSanitizer()
+    {
+        var sanitizer = new HtmlSanitizer { KeepChildNodes = true };
+        sanitizer.AllowedTags.Clear();
+        sanitizer.AllowedTags.UnionWith(["div", "p", "br", "span", "strong", "b", "em", "i", "u", "s", "strike",
+            "ol", "ul", "li", "blockquote", "a", "pre", "code", "sub", "sup", "hr",
+            "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td"]);
+        sanitizer.AllowedAttributes.Clear();
+        sanitizer.AllowedAttributes.UnionWith(["href", "dir", "colspan", "rowspan"]);
+        sanitizer.FilterUrl += (_, e) =>
+            e.SanitizedUrl = e.Tag?.TagName == "A" && MayOpenLink(e.OriginalUrl) ? e.OriginalUrl : null;
+        return sanitizer;
+    }
+
     private static HtmlSanitizer CreateSanitizer(bool allowRemoteImages, bool dark = false)
     {
         var sanitizer = new HtmlSanitizer();

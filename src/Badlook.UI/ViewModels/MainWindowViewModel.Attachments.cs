@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Badlook.Sync;
+using Badlook.UI.Services;
 
 namespace Badlook.UI.ViewModels;
 
@@ -121,10 +122,13 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Opens the attachment with the system's default app, from a copy in the temp folder.
+    /// Opens the attachment with the system's default app, from a copy in the profile’s temporary attachment folder.
     /// Program files are never opened from here.
     /// </summary>
-    public async Task OpenAttachmentAsync(AttachmentItemViewModel attachment)
+    public Task OpenAttachmentAsync(AttachmentItemViewModel attachment) =>
+        OpenAttachmentAsync(attachment, path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }));
+
+    internal async Task OpenAttachmentAsync(AttachmentItemViewModel attachment, Action<string> launch)
     {
         if (!attachment.CanOpen)
         {
@@ -142,23 +146,12 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            var directory = Directory.CreateTempSubdirectory("badlook-");
-            var path = Path.Combine(directory.FullName, "attachment" + Path.GetExtension(attachment.FileName));
-            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-            {
-                try
-                {
-                    File.Delete(path);
-                    directory.Delete();
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            };
-            await File.WriteAllBytesAsync(path, content);
+            var path = await OpenedAttachments.WriteAsync(
+                AppDataPaths.DatabasePath, Path.GetExtension(attachment.FileName), content);
             if (OperatingSystem.IsWindows())
                 await AttachmentFiles.MarkDownloadedAsync(path);
 
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            launch(path);
         }
         catch (Exception ex)
         {

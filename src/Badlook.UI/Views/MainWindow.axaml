@@ -119,6 +119,21 @@
                             <TextBlock Text="{Binding SyncButtonText}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
+                    <Button DockPanel.Dock="Right" Classes="subtle" IsVisible="{Binding HasConflicts}"
+                            Content="{Binding ConflictLabel}" Foreground="{StaticResource ErrorBrush}">
+                        <Button.Flyout>
+                            <Flyout>
+                                <StackPanel Width="330" Spacing="10">
+                                    <TextBlock Text="The server folder changed. Badlook stopped these changes to avoid modifying the wrong message."
+                                               TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding ConflictDescription}" TextWrapping="Wrap" MaxLines="6" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="Find the message and redo the action if needed. Dismissing only clears this notice."
+                                               TextWrapping="Wrap"/>
+                                    <Button Content="Dismiss notice" Command="{Binding DismissConflictCommand}" IsEnabled="{Binding HasConflicts}"/>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
                     <TextBlock DockPanel.Dock="Right" Text="{Binding SearchError}" ToolTip.Tip="{Binding SearchError}"
                                IsVisible="{Binding SearchError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                TextTrimming="CharacterEllipsis" Foreground="{StaticResource ErrorBrush}"

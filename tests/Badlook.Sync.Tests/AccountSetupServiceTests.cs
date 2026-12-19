@@ -12,6 +12,41 @@ public sealed class AccountSetupServiceTests
     private LocalMailDatabase _database = null!;
 
     [Fact]
+    public async Task ServerChangesRequireFreshCredentials()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var account = Account("me@example.com");
+        await service.SaveAsync(account, Password());
+        foreach (var changed in new[]
+        {
+            account with { SmtpHost = "other.example.com" },
+            account with { ImapPort = 999 },
+            account with { SmtpUseSsl = !account.SmtpUseSsl }
+        })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAsync(changed, null));
+
+        Assert.Equal(account, await _database.Accounts.GetByIdAsync(account.Id));
+        await service.SaveAsync(account with { ImapHost = account.ImapHost.ToUpperInvariant() }, null);
+    }
+
+    [Fact]
+    public async Task UnexpectedServerTextDoesNotReachConnectionStatus()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var account = Account("me@example.com");
+        await service.SaveAsync(account, Password());
+        const string marker = "sensitive@example.com/token";
+        _server.ConnectError = new IOException(marker);
+        _sender.Error = new IOException(marker);
+        var result = await service.TestAsync(account, Password());
+        Assert.False(result.Succeeded);
+        Assert.DoesNotContain(marker, result.ImapError);
+        Assert.DoesNotContain(marker, result.SmtpError);
+    }
+
+    [Fact]
     public async Task Test_ReportsEachServerSeparately()
     {
         await InitializeAsync();
@@ -71,6 +106,45 @@ public sealed class AccountSetupServiceTests
         await Assert.ThrowsAsync<CredentialStoreUnavailableException>(() => CreateService().SaveAsync(Account("me@example.com"), Password()));
 
         Assert.Empty(await _database.Accounts.ListAsync());
+    }
+
+    [Fact]
+    public async Task RemovalWithLockedKeyringCanBeRetried()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var account = Account("me@example.com");
+        await service.SaveAsync(account, Password());
+        _credentials.Unavailable = true;
+        await Assert.ThrowsAsync<CredentialStoreUnavailableException>(() => service.RemoveAsync(account.Id));
+        Assert.Single(await service.ListAsync());
+        _credentials.Unavailable = false;
+        await service.RemoveAsync(account.Id);
+        Assert.Empty(_credentials.Saved);
+        Assert.Empty(await service.ListAsync());
+    }
+
+    [Fact]
+    public async Task StorageFailureRestoresPreviousCredentialsAfterRenameOrRemoval()
+    {
+        await InitializeAsync();
+        var account = Account("me@example.com");
+        await CreateService().SaveAsync(account, Password("original"));
+        var failing = new AccountSetupService(new FailedWrites(_database.Accounts), _credentials, _server, _sender);
+        var renamed = account with { EmailAddress = new EmailAddress("new@example.com") };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => failing.SaveAsync(renamed, Password("replacement")));
+        Assert.Equal("original", Assert.Single(_credentials.Saved).Value.Password);
+        Assert.Equal("original", (await _credentials.GetAsync(account))!.Password);
+        await Assert.ThrowsAsync<IOException>(() => failing.RemoveAsync(account.Id));
+        Assert.Equal("original", (await _credentials.GetAsync(account))!.Password);
+    }
+
+    private sealed class FailedWrites(IAccountRepository inner) : IAccountRepository
+    {
+        public Task<MailAccount?> GetByIdAsync(Guid id, CancellationToken token = default) => inner.GetByIdAsync(id, token);
+        public Task<IReadOnlyList<MailAccount>> ListAsync(CancellationToken token = default) => inner.ListAsync(token);
+        public Task UpsertAsync(MailAccount account, CancellationToken token = default) => throw new IOException();
+        public Task DeleteAsync(Guid id, CancellationToken token = default) => throw new IOException();
     }
 
     [Fact]

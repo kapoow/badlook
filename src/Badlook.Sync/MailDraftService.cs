@@ -117,7 +117,8 @@ public sealed class MailDraftService
             ReplacesUid: isOurs ? null : message.ImapUid,
             IsDeleted: false,
             DateTimeOffset.UtcNow,
-            string.IsNullOrWhiteSpace(message.BodyHtml) ? null : MailHtml.ExtractBody(message.BodyHtml));
+            string.IsNullOrWhiteSpace(message.BodyHtml) ? null : MailHtml.ExtractBody(message.BodyHtml),
+            ReplacesUidValidity: isOurs ? 0 : message.UidValidity);
 
         // The server copy's attachments carry over; throws if they can't be fetched (offline)
         var attachments = message.HasAttachments && _attachmentService != null
@@ -244,12 +245,12 @@ public sealed class MailDraftService
             if (draft.UploadedFolderId is { } uploadedFolder)
             {
                 var replacedHere = draft.ReplacesFolderId == uploadedFolder ? draft.ReplacesUid : null;
-                await RemoveFromServerAsync(uploadedFolder, draft.Id, replacedHere, connections, cancellationToken);
+                await RemoveFromServerAsync(uploadedFolder, draft, replacedHere, connections, cancellationToken);
             }
 
             if (draft.ReplacesFolderId is { } replacedFolder && replacedFolder != draft.UploadedFolderId)
             {
-                await RemoveFromServerAsync(replacedFolder, draft.Id, draft.ReplacesUid, connections, cancellationToken);
+                await RemoveFromServerAsync(replacedFolder, draft, draft.ReplacesUid, connections, cancellationToken);
             }
 
             await _draftRepository.DeleteAsync(draft.Id, cancellationToken);
@@ -273,26 +274,28 @@ public sealed class MailDraftService
         if (connection == null)
             return false;
 
+        var validity = await ExpectedValidityAsync(folder, draft, cancellationToken);
+
         // The sender changed to another account: its old copies go
         if (draft.UploadedFolderId is { } oldFolder && oldFolder != folder.Id)
         {
-            await RemoveFromServerAsync(oldFolder, draft.Id, null, connections, cancellationToken);
+            await RemoveFromServerAsync(oldFolder, draft, null, connections, cancellationToken);
         }
 
         if (draft.ReplacesFolderId is { } otherFolder && otherFolder != folder.Id)
         {
-            await RemoveFromServerAsync(otherFolder, draft.Id, draft.ReplacesUid, connections, cancellationToken);
+            await RemoveFromServerAsync(otherFolder, draft, draft.ReplacesUid, connections, cancellationToken);
         }
 
         var attachments = await _draftRepository.ListAttachmentsAsync(draft.Id, cancellationToken);
         var result = await connection.SaveDraftAsync(
-            folder.FullName,
+            folder.FullName, validity,
             ToOutgoingMessage(draft, account, attachments),
             draft.Id,
             draft.ReplacesFolderId == folder.Id ? draft.ReplacesUid : null,
             cancellationToken);
 
-        await UpdateLocalCopyAsync(account, folder, connection, result, cancellationToken);
+        await UpdateLocalCopyAsync(account, folder, validity, connection, result, cancellationToken);
         await _draftRepository.MarkUploadedAsync(draft.Id, draft.Revision, folder.Id, cancellationToken);
         Console.WriteLine("Saved draft to the folder of the account");
 
@@ -306,9 +309,19 @@ public sealed class MailDraftService
         return true;
     }
 
+    private async Task<uint> ExpectedValidityAsync(MailFolder folder, Draft draft, CancellationToken token)
+    {
+        var state = await _folderRepository.GetSyncStateAsync(folder.Id, token);
+        if (state == null || state.UidValidity == 0 ||
+            (draft.ReplacesFolderId == folder.Id && draft.ReplacesUid != null &&
+             draft.ReplacesUidValidity != state.UidValidity))
+            throw new InvalidOperationException("Draft folder identity is uncertain.");
+        return state.UidValidity;
+    }
+
     private async Task RemoveFromServerAsync(
         Guid folderId,
-        Guid draftId,
+        Draft draft,
         uint? uid,
         ConnectionCache connections,
         CancellationToken cancellationToken)
@@ -321,7 +334,8 @@ public sealed class MailDraftService
         var connection = await connections.GetAsync(account, cancellationToken)
                          ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
 
-        var removed = await connection.DeleteDraftAsync(folder.FullName, draftId, uid, cancellationToken);
+        var validity = await ExpectedValidityAsync(folder, draft, cancellationToken);
+        var removed = await connection.DeleteDraftAsync(folder.FullName, validity, draft.Id, uid, cancellationToken);
         await _messageRepository.DeleteByUidsAsync(folder.Id, removed, cancellationToken);
     }
 
@@ -331,6 +345,7 @@ public sealed class MailDraftService
     private async Task UpdateLocalCopyAsync(
         MailAccount account,
         MailFolder folder,
+        uint validity,
         IMailServerConnection connection,
         DraftSaveResult result,
         CancellationToken cancellationToken)
@@ -340,9 +355,9 @@ public sealed class MailDraftService
         if (result.Uid is not { } uid)
             return;
 
-        await foreach (var remote in connection.FetchMessagesAsync(folder.FullName, [uid], cancellationToken))
+        await foreach (var remote in connection.FetchMessagesAsync(folder.FullName, validity, [uid], cancellationToken))
         {
-            var message = RemoteMessageMapping.ToLocal(remote, account.Id, folder.Id);
+            var message = RemoteMessageMapping.ToLocal(remote, account.Id, folder.Id) with { UidValidity = validity };
             await _messageRepository.UpsertAsync(message, cancellationToken);
             if (_attachmentService != null)
             {

@@ -7,7 +7,7 @@ namespace Badlook.Sync;
 /// </summary>
 public sealed class BackgroundSyncWorker : IAsyncDisposable
 {
-    private readonly Func<CancellationToken, bool, Task<MailSyncResult>> _sync;
+    private readonly Func<CancellationToken, bool, bool, Task<MailSyncResult>> _sync;
     private readonly SemaphoreSlim _syncLock = new(1, 1);
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _intervalLock = new();
@@ -22,11 +22,11 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
     }
 
     public BackgroundSyncWorker(Func<CancellationToken, Task<MailSyncResult>> sync, TimeSpan? interval)
-        : this((token, _) => sync(token), interval)
+        : this((token, _, _) => sync(token), interval)
     {
     }
 
-    private BackgroundSyncWorker(Func<CancellationToken, bool, Task<MailSyncResult>> sync, TimeSpan? interval)
+    private BackgroundSyncWorker(Func<CancellationToken, bool, bool, Task<MailSyncResult>> sync, TimeSpan? interval)
     {
         ValidateInterval(interval);
 
@@ -63,7 +63,7 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
     /// </summary>
     public Task<MailSyncResult?> SyncNowAsync(bool includeHistory = false)
     {
-        return RunSyncAsync(_stopping.Token, includeHistory);
+        return RunSyncAsync(_stopping.Token, includeHistory, retryPaused: true);
     }
 
     /// <summary>
@@ -137,7 +137,7 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
         }
     }
 
-    private async Task<MailSyncResult?> RunSyncAsync(CancellationToken cancellationToken, bool includeHistory = false)
+    private async Task<MailSyncResult?> RunSyncAsync(CancellationToken cancellationToken, bool includeHistory = false, bool retryPaused = false)
     {
         await _syncLock.WaitAsync(cancellationToken);
         try
@@ -148,7 +148,7 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
             Exception? error = null;
             try
             {
-                result = await _sync(cancellationToken, includeHistory);
+                result = await _sync(cancellationToken, includeHistory, retryPaused);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

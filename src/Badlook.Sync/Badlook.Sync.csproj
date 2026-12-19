@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Badlook.Sync.Tests" />
     <ProjectReference Include="..\Badlook.Core\Badlook.Core.csproj" />
   </ItemGroup>
 

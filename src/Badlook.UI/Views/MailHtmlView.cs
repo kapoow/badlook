@@ -60,7 +60,9 @@ public class MailHtmlView : HtmlLabel
                 try
                 {
                     var src = e.Event.Src;
-                    bitmap = DecodeImage(Convert.FromBase64String(src[(src.IndexOf(',') + 1)..]));
+                    var bytes = Convert.FromBase64String(src[(src.IndexOf(',') + 1)..]);
+                    if (RasterImage.MediaType(bytes) == src[5..src.IndexOf(';')])
+                        bitmap = DecodeImage(bytes);
                 }
                 catch (FormatException) { }
                 e.Event.Callback(bitmap ?? EmptyImage());

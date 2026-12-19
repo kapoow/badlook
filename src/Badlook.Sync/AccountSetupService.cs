@@ -77,20 +77,55 @@ public sealed class AccountSetupService
             throw new InvalidOperationException($"{account.EmailAddress.Address} is already added.");
 
         var existing = accounts.FirstOrDefault(other => other.Id == account.Id);
+        if (existing != null && credentials == null && !existing.HasSameServers(account))
+            throw new InvalidOperationException("Re-enter the password for the new server settings.");
+
         var addressChanged = existing != null && !existing.EmailAddress.Equals(account.EmailAddress);
 
-        // Passwords are keyed by address, so a new address needs the password stored under it
-        credentials ??= addressChanged ? await _credentialStore.GetAsync(existing!, cancellationToken) : null;
+        if (existing == null && credentials == null)
+            throw new InvalidOperationException("Enter the account password.");
+
+        var old = addressChanged ? await _credentialStore.GetAsync(existing!, cancellationToken) : null;
+        credentials ??= old;
+        var previous = credentials == null ? null : await _credentialStore.GetAsync(account, cancellationToken);
         if (credentials != null)
-        {
             await _credentialStore.SaveAsync(account, credentials, cancellationToken);
-        }
 
-        await _accountRepository.UpsertAsync(account, cancellationToken);
-
-        if (addressChanged)
+        var removed = false;
+        try
         {
-            await TryDeleteCredentialsAsync(existing!, cancellationToken);
+            if (addressChanged && old != null)
+            {
+                await _credentialStore.DeleteAsync(existing!, cancellationToken);
+                removed = true;
+            }
+            await _accountRepository.UpsertAsync(account, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // Keyring and SQLite cannot share a transaction. Compensate even on cancellation.
+            if (removed)
+                await RestoreAsync(existing!, old);
+            if (credentials != null)
+                await RestoreAsync(account, previous);
+            if (ex is OperationCanceledException or CredentialStoreUnavailableException) throw;
+            throw new InvalidOperationException("Could not save the account. Check local storage and retry.", ex);
+        }
+    }
+
+    private async Task RestoreAsync(MailAccount account, AccountCredentials? previous)
+    {
+        try
+        {
+            if (previous == null)
+                await _credentialStore.DeleteAsync(account);
+            else
+                await _credentialStore.SaveAsync(account, previous);
+        }
+        catch (CredentialStoreUnavailableException ex)
+        {
+            throw new CredentialStoreUnavailableException(
+                "Could not restore the password. Unlock the system credential store and check the account before retrying.", ex);
         }
     }
 
@@ -104,8 +139,19 @@ public sealed class AccountSetupService
         if (account == null)
             return;
 
-        await _accountRepository.DeleteAsync(accountId, cancellationToken);
-        await TryDeleteCredentialsAsync(account, cancellationToken);
+        var previous = await _credentialStore.GetAsync(account, cancellationToken);
+        if (previous != null)
+            await _credentialStore.DeleteAsync(account, cancellationToken);
+        try
+        {
+            await _accountRepository.DeleteAsync(accountId, cancellationToken);
+        }
+        catch
+        {
+            if (previous != null)
+                await RestoreAsync(account, previous);
+            throw;
+        }
     }
 
     /// <summary>
@@ -127,7 +173,7 @@ public sealed class AccountSetupService
                 await _accountRepository.UpsertAsync(account, cancellationToken);
             }
 
-            if (import.Credentials == null)
+            if (import.Credentials == null || !account.HasSameServers(import.Account))
                 continue;
 
             try
@@ -147,19 +193,6 @@ public sealed class AccountSetupService
         return complete;
     }
 
-    private async Task TryDeleteCredentialsAsync(MailAccount account, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await _credentialStore.DeleteAsync(account, cancellationToken);
-        }
-        catch (CredentialStoreUnavailableException ex)
-        {
-            // The account is gone either way; a leftover password only takes a little space in the keyring
-            Console.WriteLine($"Could not delete the stored password for the account: {ex.GetType().Name}");
-        }
-    }
-
     private static async Task<string?> TryAsync(Func<Task> action)
     {
         try
@@ -173,7 +206,7 @@ public sealed class AccountSetupService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ex.Message;
+            return "Could not verify the connection. Check the server settings and try again.";
         }
     }
 }

@@ -65,6 +65,7 @@ public sealed class MailAttachmentServiceTests
         await InitializeAsync();
         var drafts = new MailFolder(Guid.NewGuid(), _account.Id, "Drafts", FakeMailServer.FakeDraftsFolder.FullName, MailFolderRole.Drafts);
         await _database.Folders.AddAsync(drafts);
+        await _database.Folders.SetSyncStateAsync(drafts.Id, new(1, null));
         var attachmentService = CreateService();
         var draftService = new MailDraftService(
             _database.Accounts, _database.Folders, _database.Messages, _database.Drafts, _server, new FakeCredentialStore(), attachmentService);

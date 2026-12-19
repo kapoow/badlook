@@ -103,7 +103,8 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
             reader.IsDBNull(targetOrdinal) ? null : Guid.Parse(reader.GetString(targetOrdinal)),
             (MailFolderRole)reader.GetInt32(reader.GetOrdinal("target_role")),
             reader.GetInt32(reader.GetOrdinal("attempts")),
-            reader.IsDBNull(errorOrdinal) ? null : reader.GetString(errorOrdinal));
+            reader.IsDBNull(errorOrdinal) ? null : reader.GetString(errorOrdinal),
+            checked((uint)reader.GetInt64(reader.GetOrdinal("uid_validity"))));
     }
 
     // The message's current location comes from the messages table
@@ -113,6 +114,7 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
             messages.account_id,
             messages.folder_id,
             messages.imap_uid,
+            messages.uid_validity,
             pending_message_moves.kind,
             pending_message_moves.target_folder_id,
             pending_message_moves.target_role,
