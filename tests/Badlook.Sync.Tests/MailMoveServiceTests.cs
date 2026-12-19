@@ -116,6 +116,58 @@ public sealed class MailMoveServiceTests
         Assert.Contains("no Trash folder", error.Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PendingFlagSurvivesMoveCompletionWhenTargetIsKnown(bool alreadyCached)
+    {
+        await InitializeAsync(withArchive: true);
+        var message = await InboxMessageAsync(1);
+        var target = (await _database.Folders.GetByRoleAsync(_account.Id, MailFolderRole.Archive))!;
+        await _database.PendingFlagChanges.QueueAsync(message, MessageFlagKind.Seen, true);
+        if (alreadyCached)
+            await _database.Messages.AddAsync(message with { Id = Guid.NewGuid(), FolderId = target.Id, ImapUid = 500 });
+
+        var service = CreateService();
+        await service.ArchiveAsync(message.Id);
+        Assert.True(await service.TryPushAsync(message.Id));
+        Assert.Null(await _database.PendingMoves.GetAsync(message.Id));
+        Assert.Single(await ListAsync(MailFolderRole.Archive));
+        if (alreadyCached)
+            Assert.Equal(MessageFlagKind.Seen, Assert.Single(await _database.Messages.ListConflictsAsync(_account.Id)).Flag);
+        else
+        {
+            var pending = Assert.Single(await _database.PendingFlagChanges.ListByAccountAsync(_account.Id));
+            Assert.Equal(target.Id, pending.FolderId);
+            Assert.Equal(500u, pending.ImapUid);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 1u)]
+    [InlineData(true, 0u)]
+    public async Task IncompleteMoveIdentityPreservesFailedReadChangeAsConflict(bool returnsUid, uint validity)
+    {
+        await InitializeAsync(withArchive: true);
+        _server.SupportsUidPlus = returnsUid;
+        _server.MoveTargetValidity = validity;
+        _server.FailSetFlags = true;
+        var message = await InboxMessageAsync(1);
+        await _database.PendingFlagChanges.QueueAsync(message, MessageFlagKind.Seen, true);
+        await CreateService().ArchiveAsync(message.Id);
+
+        var result = await SyncAsync();
+
+        Assert.Single(_server.Moved);
+        Assert.Null(await _database.PendingMoves.GetAsync(message.Id));
+        var conflict = Assert.Single(result.Conflicts);
+        Assert.Equal(MessageFlagKind.Seen, conflict.Flag);
+        Assert.True(conflict.Value);
+        Assert.Null(conflict.Move);
+        Assert.False(result.Succeeded);
+        Assert.Single((await SyncAsync()).Conflicts);
+    }
+
     [Fact]
     public async Task WithoutUidPlus_TheTargetSyncPicksTheMessageUp()
     {

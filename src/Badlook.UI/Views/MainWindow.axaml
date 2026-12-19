@@ -124,7 +124,7 @@
                         <Button.Flyout>
                             <Flyout>
                                 <StackPanel Width="330" Spacing="10">
-                                    <TextBlock Text="The server folder changed. Badlook stopped these changes to avoid modifying the wrong message."
+                                    <TextBlock Text="Badlook could no longer identify the message on the server. Review these changes."
                                                TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding ConflictDescription}" TextWrapping="Wrap" MaxLines="6" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Text="Find the message and redo the action if needed. Dismissing only clears this notice."

@@ -181,17 +181,8 @@ public sealed class MailMoveService
             throw new InvalidOperationException("The folder to move to is gone.");
 
         var result = await connection.MoveAsync(source.FullName, move.UidValidity, move.ImapUid, target.FullName, cancellationToken);
-        if (result.Found && result.NewUid is { } newUid && result.TargetUidValidity != 0)
-        {
-            // Keeps the stored content and attachments; no need to download it again
-            await _pendingMoves.DeleteAsync(move.MessageId, cancellationToken);
-            await _messageRepository.MoveAsync(move.MessageId, target.Id, newUid, result.TargetUidValidity, cancellationToken);
-        }
-        else
-        {
-            // Moved elsewhere already, or the new UID is unknown: the next sync of the target picks it up
-            await _messageRepository.DeleteAsync(move.MessageId, cancellationToken);
-        }
+        await _messageRepository.CompleteMoveAsync(move.MessageId, target.Id,
+            result.Found ? result.NewUid : null, result.TargetUidValidity, cancellationToken);
     }
 
     private async Task<MailFolder?> GetOrCreateRoleFolderAsync(

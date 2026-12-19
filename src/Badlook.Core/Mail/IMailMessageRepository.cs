@@ -67,9 +67,10 @@ public interface IMailMessageRepository
 
     /// <summary>
     /// Records that the server moved the message: it keeps its id, content and attachments under its
-    /// new folder and UID. If that UID is already stored there (a sync got it first), this copy is dropped.
+    /// new folder and UID. If the UID is unknown or already cached, preserve outstanding flags as
+    /// conflicts before removing the source. Complete the queued move in the same transaction.
     /// </summary>
-    Task MoveAsync(Guid id, Guid folderId, uint imapUid, uint uidValidity, CancellationToken cancellationToken = default);
+    Task CompleteMoveAsync(Guid id, Guid folderId, uint? imapUid, uint uidValidity, CancellationToken cancellationToken = default);
 
     /// <summary>UIDs of the folder's messages whose mailing-list headers were never fetched.</summary>
     Task<IReadOnlyList<uint>> GetUidsWithoutListHeadersAsync(Guid folderId, CancellationToken cancellationToken = default);

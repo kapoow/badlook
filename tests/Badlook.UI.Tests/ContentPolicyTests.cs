@@ -1,4 +1,7 @@
 using Badlook.Core.Mail;
+using Badlook.Storage.Database;
+using Badlook.Sync;
+using Microsoft.Data.Sqlite;
 using Badlook.UI.Services;
 using Badlook.UI.Views.Editor;
 using Badlook.UI.ViewModels;
@@ -94,6 +97,39 @@ public sealed class ContentPolicyTests
         {
             profile.Delete(true);
         }
+    }
+
+    [Fact]
+    public async Task FailedCloseKeepsSavedDraftVisible()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"badlook-close-{Guid.NewGuid():N}.sqlite");
+        var db = new LocalMailDatabase(path);
+        await db.InitializeAsync();
+        // Purely local save and close. No server or credential store is involved.
+        var service = new MailDraftService(db.Accounts, db.Folders, db.Messages, db.Drafts, null!, null!);
+        var owner = new MainWindowViewModel();
+        owner.ApplyLoadedData(MainWindowData.CreateDesignData() with { DraftService = service, Messages = [] });
+        var draft = new ComposerViewModel(owner, Guid.NewGuid(), false, "New", ComposeDraft.Empty,
+            "", [], [], null, null);
+        owner.Composers.Add(draft);
+        draft.Subject = "Still open";
+
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER fail_close BEFORE UPDATE OF is_open ON drafts WHEN NEW.is_open = 0
+            BEGIN SELECT RAISE(ABORT, 'Simulated close error'); END;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        await owner.CloseDraftAsync(draft);
+
+        Assert.Same(draft, Assert.Single(owner.Composers));
+        Assert.Contains("could not be closed", draft.Error);
+        var saved = Assert.Single(await db.Drafts.ListOpenAsync());
+        Assert.Equal("Still open", saved.Subject);
+        Assert.Equal(draft.DraftId, saved.Id);
     }
 
     [Fact]

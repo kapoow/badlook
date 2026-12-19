@@ -370,34 +370,46 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task MoveAsync(Guid id, Guid folderId, uint imapUid, uint uidValidity, CancellationToken cancellationToken = default)
+    public async Task CompleteMoveAsync(Guid id, Guid folderId, uint? imapUid, uint uidValidity, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction();
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
 
-        // A sync may already have downloaded the moved message; then that copy stays and this one goes
-        command.CommandText = """
-            DELETE FROM messages
-            WHERE id = $id
-              AND EXISTS (
-                  SELECT 1 FROM messages AS existing
-                  WHERE existing.folder_id = $folder_id AND existing.imap_uid = $imap_uid AND existing.id <> $id);
-
-            UPDATE messages
-            SET folder_id = $folder_id,
-                imap_uid = $imap_uid,
-                uid_validity = $uid_validity,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = $id;
-            """;
         AddParameter(command, "$id", ToSqliteId(id));
-        AddParameter(command, "$folder_id", ToSqliteId(folderId));
-        AddParameter(command, "$uid_validity", (long)uidValidity);
-        AddParameter(command, "$imap_uid", checked((long)imapUid));
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        command.CommandText = "DELETE FROM pending_message_moves WHERE message_id = $id;";
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        var moved = false;
+        if (imapUid is > 0 && uidValidity != 0)
+        {
+            // Moving the row keeps pending flags attached to its new server identity.
+            command.CommandText = """
+                UPDATE messages
+                SET folder_id = $folder_id, imap_uid = $imap_uid, uid_validity = $uid_validity,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = $id AND NOT EXISTS (
+                    SELECT 1 FROM messages AS existing
+                    WHERE existing.folder_id = $folder_id AND existing.imap_uid = $imap_uid AND existing.id <> $id);
+                """;
+            AddParameter(command, "$folder_id", ToSqliteId(folderId));
+            AddParameter(command, "$uid_validity", (long)uidValidity);
+            AddParameter(command, "$imap_uid", (long)imapUid.Value);
+            moved = await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        }
+        if (!moved)
+        {
+            // The target may already have been fetched. Never silently cascade away a pending flag.
+            command.CommandText = """
+                INSERT INTO sync_conflicts(folder_id, uid_validity, imap_uid, message_id, subject, flag, value)
+                SELECT m.folder_id, m.uid_validity, m.imap_uid, m.message_id, m.subject, f.flag, f.value
+                FROM messages m JOIN pending_flag_changes f ON f.message_id = m.id WHERE m.id = $id;
+                DELETE FROM messages WHERE id = $id;
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task DeleteByFolderAsync(Guid folderId, CancellationToken cancellationToken = default)

@@ -131,8 +131,13 @@ public partial class MainWindowViewModel
             return;
         }
         if (composer.IsSending || !Composers.Contains(composer)) return;
+        if (!await RunDraftStoreAsync(() => service.CloseAsync(composer.DraftId)))
+        {
+            composer.Error = StatusText = "Draft saved locally, but could not be closed. Try again.";
+            return;
+        }
+        if (composer.IsSending || composer.HasUnsavedChanges || !Composers.Contains(composer)) return;
         RemoveComposer(composer);
-        await RunDraftStoreAsync(() => service.CloseAsync(composer.DraftId));
         StatusText = "Draft saved";
         _ = PushDraftAsync(composer.DraftId, composer.FromAccount?.Id);
     }
@@ -290,16 +295,18 @@ public partial class MainWindowViewModel
         }
     }
 
-    private async Task RunDraftStoreAsync(Func<Task> action)
+    private async Task<bool> RunDraftStoreAsync(Func<Task> action)
     {
         await _draftStoreLock.WaitAsync();
         try
         {
             await action();
+            return true;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Draft update failed: {ex.GetType().Name}");
+            return false;
         }
         finally
         {

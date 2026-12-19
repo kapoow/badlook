@@ -19,6 +19,7 @@ internal sealed class FakeMailServer : IMailServerConnector
     /// Whether APPEND reports the new UID (UIDPLUS).
     /// </summary>
     public bool SupportsUidPlus { get; set; } = true;
+    public uint MoveTargetValidity { get; set; } = 1;
 
     /// <summary>
     /// More folders to list besides the inbox (they hold no messages).
@@ -299,7 +300,7 @@ internal sealed class FakeMailServer : IMailServerConnector
             server.Inbox.Delete(uid);
             var newUid = server._nextMovedUid++;
             server.Moved.Add((targetFolderFullName, uid, newUid));
-            return Task.FromResult(new MessageMoveResult(true, server.SupportsUidPlus ? newUid : null, 1));
+            return Task.FromResult(new MessageMoveResult(true, server.SupportsUidPlus ? newUid : null, server.MoveTargetValidity));
         }
 
         public Task<bool> DeleteMessageAsync(string folderFullName, uint expectedValidity, uint uid, CancellationToken cancellationToken = default)
