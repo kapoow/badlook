@@ -20,12 +20,19 @@ public sealed class SmtpMailSender(ServerCertificatePolicy? certificatePolicy = 
         await mimeMessage.WriteToAsync(stream, cancellationToken);
         var copy = stream.ToArray();
 
+        // Capture every envelope recipient before removing private headers from SMTP DATA.
+        var recipients = mimeMessage.To.Mailboxes.Concat(mimeMessage.Cc.Mailboxes)
+            .Concat(mimeMessage.Bcc.Mailboxes).ToArray();
+        mimeMessage.Bcc.Clear();
+        mimeMessage.Headers.RemoveAll(MimeKit.HeaderId.Bcc);
+        var request = new SmtpSendRequest(mimeMessage, mimeMessage.From.Mailboxes.Single(), recipients);
+
         using var client = new SmtpClient();
         await ConnectAsync(client, account, credentials, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            await client.SendAsync(MimeKit.FormatOptions.Default, new SmtpSendRequest(mimeMessage), cancellationToken);
+            await client.SendAsync(MimeKit.FormatOptions.Default, request, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or MailKit.ProtocolException
             or System.Net.Sockets.SocketException or OperationCanceledException)
