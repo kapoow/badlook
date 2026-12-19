@@ -6,6 +6,28 @@ namespace Badlook.Storage.Tests;
 public sealed class JsonAppSettingsStoreTests
 {
     [Fact]
+    public async Task NewProfileFilesRemainPrivateAcrossSettingsReplacement()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var path = CreateSettingsPath();
+        var directory = Path.GetDirectoryName(path)!;
+        var settings = new JsonAppSettingsStore(path);
+        await settings.SaveAsync(new AppSettings());
+        await settings.SaveAsync(new AppSettings { LastSentFromAddress = "sender@example.test" });
+        var database = new Database.LocalMailDatabase(Path.Combine(directory, "badlook.sqlite"));
+        await database.InitializeAsync();
+
+        const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        Assert.Equal(owner | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+        Assert.Equal(owner, File.GetUnixFileMode(path));
+        Assert.Equal(owner, File.GetUnixFileMode(database.DatabasePath));
+        foreach (var suffix in new[] { "-wal", "-shm" })
+            if (File.Exists(database.DatabasePath + suffix))
+                Assert.Equal(owner, File.GetUnixFileMode(database.DatabasePath + suffix));
+        Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
+    }
+
+    [Fact]
     public async Task Load_WithoutFile_ReturnsDefaults()
     {
         var store = new JsonAppSettingsStore(CreateSettingsPath());

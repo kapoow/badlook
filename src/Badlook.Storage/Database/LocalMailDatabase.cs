@@ -57,6 +57,19 @@ public sealed class LocalMailDatabase
                 Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
+        // SQLite derives WAL and shared-memory permissions from the database file.
+        // Set the creation mode even when the caller supplied an existing directory.
+        if (!OperatingSystem.IsWindows() && !File.Exists(DatabasePath) && DatabasePath != ":memory:")
+        {
+            using var file = new FileStream(DatabasePath, new FileStreamOptions
+            {
+                Mode = FileMode.OpenOrCreate,
+                Access = FileAccess.Write,
+                Share = FileShare.ReadWrite,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            });
+        }
+
         var initializer = new SqliteDatabaseInitializer(DatabasePath);
         await initializer.InitializeAsync(cancellationToken).ConfigureAwait(false);
     }

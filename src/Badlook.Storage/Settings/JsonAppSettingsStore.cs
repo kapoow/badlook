@@ -71,17 +71,31 @@ public sealed class JsonAppSettingsStore : IAppSettingsStore
             var directory = Path.GetDirectoryName(SettingsPath);
             if (!string.IsNullOrWhiteSpace(directory))
             {
-                Directory.CreateDirectory(directory);
+                if (OperatingSystem.IsWindows())
+                    Directory.CreateDirectory(directory);
+                else
+                    Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
 
             // Write next to the real file and swap it in, so a crash never leaves half a file
-            var tempPath = SettingsPath + ".tmp";
-            await using (var stream = File.Create(tempPath))
+            var tempPath = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            var stream = new FileStream(tempPath, options);
+            try
             {
-                await JsonSerializer.SerializeAsync(stream, settings, JsonOptions, cancellationToken).ConfigureAwait(false);
+                await using (stream)
+                    await JsonSerializer.SerializeAsync(stream, settings, JsonOptions, cancellationToken).ConfigureAwait(false);
+                File.Move(tempPath, SettingsPath, overwrite: true);
             }
-
-            File.Move(tempPath, SettingsPath, overwrite: true);
+            catch
+            {
+                try { File.Delete(tempPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
         }
         finally
         {

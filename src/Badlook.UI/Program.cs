@@ -35,7 +35,10 @@ sealed class Program
 #endif
         if (AppDataPaths.DataDirectory is { } dataDirectory)
         {
-            Directory.CreateDirectory(dataDirectory);
+            if (OperatingSystem.IsWindows())
+                Directory.CreateDirectory(dataDirectory);
+            else
+                Directory.CreateDirectory(dataDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             Console.WriteLine($"Dev: using data directory {dataDirectory} (database and settings.json)");
         }
     }
