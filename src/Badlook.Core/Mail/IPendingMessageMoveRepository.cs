@@ -3,9 +3,9 @@ namespace Badlook.Core.Mail;
 public interface IPendingMessageMoveRepository
 {
     /// <summary>
-    /// Queues the move, replacing any queued move of the same message.
+    /// Queues one move only if the message is still at the expected location.
     /// </summary>
-    Task QueueAsync(Guid messageId, MessageMoveKind kind, Guid? targetFolderId, MailFolderRole targetRole, CancellationToken cancellationToken = default);
+    Task QueueAsync(MessageLocation source, MessageMoveKind kind, Guid? targetFolderId, MailFolderRole targetRole, CancellationToken cancellationToken = default);
 
     Task<PendingMessageMove?> GetAsync(Guid messageId, CancellationToken cancellationToken = default);
 

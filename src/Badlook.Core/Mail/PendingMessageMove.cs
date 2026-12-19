@@ -1,5 +1,11 @@
 namespace Badlook.Core.Mail;
 
+public readonly record struct MessageLocation(Guid Id, Guid AccountId, Guid FolderId, uint ImapUid, uint UidValidity)
+{
+    public static MessageLocation From(MailMessage message) =>
+        new(message.Id, message.AccountId, message.FolderId, message.ImapUid, message.UidValidity);
+}
+
 public enum MessageMoveKind
 {
     /// <summary>To <see cref="PendingMessageMove.TargetFolderId"/>.</summary>

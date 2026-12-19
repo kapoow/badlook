@@ -11,7 +11,7 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
     }
 
     public async Task QueueAsync(
-        Guid messageId,
+        MessageLocation source,
         MessageMoveKind kind,
         Guid? targetFolderId,
         MailFolderRole targetRole,
@@ -21,19 +21,28 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO pending_message_moves (message_id, kind, target_folder_id, target_role)
-            VALUES ($message_id, $kind, $target_folder_id, $target_role)
-            ON CONFLICT(message_id) DO UPDATE SET
-                kind = excluded.kind,
-                target_folder_id = excluded.target_folder_id,
-                target_role = excluded.target_role,
-                attempts = 0,
-                last_error = NULL;
+            SELECT m.id, $kind, $target_folder_id, $target_role
+            FROM messages m JOIN folders f ON m.folder_id = f.id AND f.account_id = m.account_id
+            WHERE m.id = $message_id AND m.account_id = $account AND m.folder_id = $source
+              AND m.imap_uid = $uid AND m.uid_validity = $validity
+              AND ($permanent = 0 OR (f.role = $trash AND f.uid_validity = $validity AND $validity > 0))
+              AND ($target_folder_id IS NULL OR EXISTS (
+                  SELECT 1 FROM folders t WHERE t.id = $target_folder_id AND t.account_id = m.account_id
+                    AND t.role = $target_role AND t.id <> m.folder_id))
+            ON CONFLICT(message_id) DO NOTHING;
             """;
-        AddParameter(command, "$message_id", ToSqliteId(messageId));
+        AddParameter(command, "$message_id", ToSqliteId(source.Id));
+        AddParameter(command, "$account", ToSqliteId(source.AccountId));
+        AddParameter(command, "$source", ToSqliteId(source.FolderId));
+        AddParameter(command, "$uid", (long)source.ImapUid);
+        AddParameter(command, "$validity", (long)source.UidValidity);
+        AddParameter(command, "$permanent", kind == MessageMoveKind.DeletePermanently ? 1 : 0);
+        AddParameter(command, "$trash", (int)MailFolderRole.Trash);
         AddParameter(command, "$kind", (int)kind);
         AddParameter(command, "$target_folder_id", targetFolderId is { } folderId ? ToSqliteId(folderId) : null);
         AddParameter(command, "$target_role", (int)targetRole);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            throw new InvalidOperationException("The message or folder changed. Refresh and try again.");
     }
 
     public async Task<PendingMessageMove?> GetAsync(Guid messageId, CancellationToken cancellationToken = default)

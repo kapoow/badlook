@@ -14,6 +14,7 @@ namespace Badlook.UI.ViewModels;
 public partial class MainWindowViewModel
 {
     private MailMoveService? _moveService;
+    private MessageListItemViewModel? _deleteCandidate;
     private bool _isConfirmingPermanentDelete;
     private ICommand? _archiveCommand;
     private ICommand? _deleteCommand;
@@ -37,8 +38,10 @@ public partial class MainWindowViewModel
 
     public ICommand ConfirmPermanentDeleteCommand => _confirmPermanentDeleteCommand ??= new AsyncRelayCommand(async () =>
     {
+        var candidate = _deleteCandidate;
         IsConfirmingPermanentDelete = false;
-        await DeleteAsync(SelectedMessage, confirmed: true);
+        if (candidate != null && ReferenceEquals(candidate, SelectedMessage))
+            await DeleteAsync(candidate, confirmed: true);
     });
 
     public ICommand CancelPermanentDeleteCommand => _cancelPermanentDeleteCommand ??= new RelayCommand(() => IsConfirmingPermanentDelete = false);
@@ -59,7 +62,11 @@ public partial class MainWindowViewModel
     public bool IsConfirmingPermanentDelete
     {
         get => _isConfirmingPermanentDelete;
-        private set => SetProperty(ref _isConfirmingPermanentDelete, value);
+        private set
+        {
+            if (!value) _deleteCandidate = null;
+            SetProperty(ref _isConfirmingPermanentDelete, value);
+        }
     }
 
     /// <summary>
@@ -119,16 +126,16 @@ public partial class MainWindowViewModel
         if (FolderRoleOf(message) == MailFolderRole.Trash && !confirmed)
         {
             SelectedMessage = message;
+            _deleteCandidate = message;
             IsConfirmingPermanentDelete = true;
             return;
         }
 
-        var permanent = false;
-        await ApplyMoveAsync(message, async () => permanent = await service.DeleteAsync(message.Id), "Moved to Trash");
-        if (permanent)
-        {
-            StatusText = "Deleted for good";
-        }
+        var location = new MessageLocation(message.Id, message.AccountId, message.FolderId, message.ImapUid, message.UidValidity);
+        if (confirmed)
+            await ApplyMoveAsync(message, () => service.DeletePermanentlyAsync(location), "Permanent deletion queued");
+        else
+            await ApplyMoveAsync(message, () => service.MoveToTrashAsync(location), "Moved to Trash");
     }
 
     private async Task MoveSelectedAsync(MoveTargetViewModel? target)

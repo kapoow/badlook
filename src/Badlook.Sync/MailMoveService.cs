@@ -46,33 +46,22 @@ public sealed class MailMoveService
             return;
 
         await _pendingMoves.QueueAsync(
-            messageId,
+            MessageLocation.From(message),
             archive == null ? MessageMoveKind.ToRole : MessageMoveKind.ToFolder,
             archive?.Id,
             MailFolderRole.Archive,
             cancellationToken);
     }
 
-    /// <summary>
-    /// Moves the message to Trash, or deletes it for good when it already is in Trash.
-    /// Throws <see cref="InvalidOperationException"/> if the account has no Trash folder.
-    /// </summary>
-    /// <returns>True if the message was deleted for good.</returns>
-    public async Task<bool> DeleteAsync(Guid messageId, CancellationToken cancellationToken = default)
+    public async Task MoveToTrashAsync(MessageLocation source, CancellationToken cancellationToken = default)
     {
-        var message = await GetMessageAsync(messageId, cancellationToken);
-        var trash = await _folderRepository.GetByRoleAsync(message.AccountId, MailFolderRole.Trash, cancellationToken)
+        var trash = await _folderRepository.GetByRoleAsync(source.AccountId, MailFolderRole.Trash, cancellationToken)
                     ?? throw new InvalidOperationException("This account has no Trash folder. Choose one in the account's folder settings.");
-
-        if (trash.Id == message.FolderId)
-        {
-            await _pendingMoves.QueueAsync(messageId, MessageMoveKind.DeletePermanently, null, MailFolderRole.Unknown, cancellationToken);
-            return true;
-        }
-
-        await _pendingMoves.QueueAsync(messageId, MessageMoveKind.ToFolder, trash.Id, MailFolderRole.Trash, cancellationToken);
-        return false;
+        await _pendingMoves.QueueAsync(source, MessageMoveKind.ToFolder, trash.Id, MailFolderRole.Trash, cancellationToken);
     }
+
+    public Task DeletePermanentlyAsync(MessageLocation confirmed, CancellationToken cancellationToken = default) =>
+        _pendingMoves.QueueAsync(confirmed, MessageMoveKind.DeletePermanently, null, MailFolderRole.Unknown, cancellationToken);
 
     /// <summary>
     /// Moves the message to another folder of its account.
@@ -87,7 +76,7 @@ public sealed class MailMoveService
         if (target.Id == message.FolderId)
             return;
 
-        await _pendingMoves.QueueAsync(messageId, MessageMoveKind.ToFolder, target.Id, target.Role, cancellationToken);
+        await _pendingMoves.QueueAsync(MessageLocation.From(message), MessageMoveKind.ToFolder, target.Id, target.Role, cancellationToken);
     }
 
     /// <summary>
@@ -169,6 +158,8 @@ public sealed class MailMoveService
 
         if (move.Kind == MessageMoveKind.DeletePermanently)
         {
+            if (source.AccountId != account.Id || source.Role != MailFolderRole.Trash)
+                throw new InvalidOperationException("Trash changed. Permanent deletion stopped.");
             await connection.DeleteMessageAsync(source.FullName, move.UidValidity, move.ImapUid, cancellationToken);
             await _messageRepository.DeleteAsync(move.MessageId, cancellationToken);
             return;

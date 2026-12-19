@@ -93,17 +93,35 @@ public sealed class MailMoveServiceTests
         var message = await InboxMessageAsync(1);
         var service = CreateService();
 
-        Assert.False(await service.DeleteAsync(message.Id));
+        await service.MoveToTrashAsync(MessageLocation.From(message));
         await service.TryPushAsync(message.Id);
         Assert.Equal("INBOX.Trash", Assert.Single(_server.Moved).Target);
 
         // Deleting it again from Trash removes it for good
         _server.Inbox.Add(500); // the fake keeps every folder's messages in one place
-        Assert.True(await service.DeleteAsync(message.Id));
+        await service.DeletePermanentlyAsync(MessageLocation.From((await _database.Messages.GetByIdAsync(message.Id))!));
         await service.TryPushAsync(message.Id);
 
         Assert.Equal([500u], _server.DeletedForGood);
         Assert.Null(await _database.Messages.GetByIdAsync(message.Id));
+    }
+
+    [Fact]
+    public async Task StaleViewCannotEscalateTrashToPermanentDeletion()
+    {
+        await InitializeAsync(withArchive: true);
+        var original = MessageLocation.From(await InboxMessageAsync(1));
+        var service = CreateService();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeletePermanentlyAsync(original));
+        await service.MoveToTrashAsync(original);
+        Assert.True(await service.TryPushAsync(original.Id));
+        var current = MessageLocation.From((await _database.Messages.GetByIdAsync(original.Id))!);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.MoveToTrashAsync(original));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.MoveToTrashAsync(current));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeletePermanentlyAsync(current with { UidValidity = 42 }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeletePermanentlyAsync(current with { ImapUid = 42 }));
+        Assert.Null(await _database.PendingMoves.GetAsync(original.Id));
+        Assert.Empty(_server.DeletedForGood);
     }
 
     [Fact]
@@ -112,7 +130,7 @@ public sealed class MailMoveServiceTests
         await InitializeAsync(withArchive: false, withTrash: false);
         var message = await InboxMessageAsync(1);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService().DeleteAsync(message.Id));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService().MoveToTrashAsync(MessageLocation.From(message)));
         Assert.Contains("no Trash folder", error.Message);
     }
 
@@ -220,10 +238,10 @@ public sealed class MailMoveServiceTests
         await InitializeAsync(withArchive: true);
         var message = await InboxMessageAsync(1);
         var service = CreateService();
-        await service.DeleteAsync(message.Id);
+        await service.MoveToTrashAsync(MessageLocation.From(message));
         Assert.True(await service.TryPushAsync(message.Id));
         _server.SupportsUidPlus = false;
-        Assert.True(await service.DeleteAsync(message.Id));
+        await service.DeletePermanentlyAsync(MessageLocation.From((await _database.Messages.GetByIdAsync(message.Id))!));
         Assert.False(await service.TryPushAsync(message.Id));
         Assert.NotNull(await _database.PendingMoves.GetAsync(message.Id));
         Assert.Empty(_server.DeletedForGood);

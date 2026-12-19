@@ -679,6 +679,8 @@ public partial class MainWindowViewModel : ViewModelBase
             // A draft is listed by who it is going to, like in Proton Mail
             DraftRecipients: isDraft ? DraftRecipientText(EmailAddressList.Format(message.To)) : null,
             FolderId: message.FolderId,
+            ImapUid: message.ImapUid,
+            UidValidity: message.UidValidity,
             MailingList: message.MailingList,
             CanDownload: message.Download == MessageDownload.Deferred);
     }
