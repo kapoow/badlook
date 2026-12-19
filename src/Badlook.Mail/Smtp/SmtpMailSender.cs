@@ -17,7 +17,7 @@ public sealed class SmtpMailSender(ServerCertificatePolicy? certificatePolicy = 
 
         using var client = new SmtpClient();
         await ConnectAsync(client, account, credentials, cancellationToken);
-        await client.SendAsync(mimeMessage, cancellationToken);
+        await client.SendAsync(MimeKit.FormatOptions.Default, new SmtpSendRequest(mimeMessage), cancellationToken);
         await client.DisconnectAsync(true, cancellationToken);
 
         // Bcc is not transmitted by SmtpClient, but is kept in this copy for the Sent folder

@@ -192,7 +192,8 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
                 using var stream = await fetch(limit + 1);
                 if (stream.Length <= limit && (summary.Size == null || stream.Length == summary.Size))
                 {
-                    using var mime = await MimeKit.MimeMessage.LoadAsync(ParserOptions, stream, persistent: true, cancellationToken: token);
+                    using var mime = await MimeKit.MimeMessage.LoadAsync(
+                        ParserOptions, stream, MimeKit.MimeContentStorage.Source, token);
                     return MimeMessageMapper.ToRemoteMessage(uid, mime, seen, flagged, token);
                 }
             }
@@ -344,7 +345,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         if (folder == null)
         {
             // Servers with CREATE-SPECIAL-USE can mark the new folder's role themselves
-            folder = SpecialUse(role) is { } use && _client.Capabilities.HasFlag(ImapCapabilities.CreateSpecialUse)
+            folder = SpecialUse(role) is { } use && _client.Capabilities.Contains(ImapCapability.CreateSpecialUse)
                 ? await root.CreateAsync(name, [use], cancellationToken)
                 : await root.CreateAsync(name, true, cancellationToken);
         }
@@ -460,7 +461,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         await imapFolder.AddFlagsAsync(uniqueIds, MessageFlags.Deleted, true, cancellationToken);
 
         // UID EXPUNGE removes only these; without UIDPLUS, expunge whatever is marked deleted
-        if (_client.Capabilities.HasFlag(ImapCapabilities.UidPlus))
+        if (_client.Capabilities.Contains(ImapCapability.UidPlus))
         {
             await imapFolder.ExpungeAsync(uniqueIds, cancellationToken);
         }
