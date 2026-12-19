@@ -68,7 +68,7 @@ public sealed class AccountSetupServiceTests
         var flags = new MailFlagService(_database.Accounts, _database.Folders, _database.Messages, _database.PendingFlagChanges, _server, new FakeCredentialStore());
         var stale = new MailSyncService(_database.Accounts, _database.Folders, _database.Messages, _server, new FakeCredentialStore(), flags);
         await Assert.ThrowsAsync<MailboxChangedException>(() => stale.SyncAccountAsync(old));
-        await Assert.ThrowsAsync<MailboxChangedException>(() => _database.Folders.UpsertFromServerAsync(inbox, old));
+        await Assert.ThrowsAsync<MailboxChangedException>(() => _database.Folders.SaveChangesAsync([], [inbox], old));
         Assert.Empty(await _database.Folders.ListByAccountAsync(account.Id));
 
         // The same UID in the new mailbox is left alone

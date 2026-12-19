@@ -57,11 +57,12 @@ public static class FolderRoles
     /// <summary>
     /// The account's folders with their effective <see cref="MailFolder.Role"/> and <see cref="MailFolder.RoleSource"/>.
     /// A folder keeps a user-chosen role; everything else is worked out again from the server role and the name.
+    /// A missing folder is left as it is and takes no part, so its role can go to another folder meanwhile.
     /// </summary>
     public static IReadOnlyList<MailFolder> Resolve(IReadOnlyList<MailFolder> folders)
     {
-        var ordered = folders.OrderBy(folder => folder.FullName, StringComparer.Ordinal).ToList();
-        var result = ordered.ToDictionary(folder => folder.Id, folder => folder with
+        var ordered = folders.Where(folder => !folder.IsMissing).OrderBy(folder => folder.FullName, StringComparer.Ordinal).ToList();
+        var result = folders.ToDictionary(folder => folder.Id, folder => folder.IsMissing ? folder : folder with
         {
             Role = MailFolderRole.Unknown,
             RoleSource = MailFolderRoleSource.Server,

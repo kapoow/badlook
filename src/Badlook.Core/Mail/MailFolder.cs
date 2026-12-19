@@ -3,6 +3,8 @@ namespace Badlook.Core.Mail;
 /// <param name="Role">The folder's effective role, decided by <see cref="FolderRoles.Resolve"/>.</param>
 /// <param name="ServerRole">The role the server announces for it (IMAP SPECIAL-USE), if any.</param>
 /// <param name="RoleSource">Where <paramref name="Role"/> came from.</param>
+/// <param name="IsMissing">Not on the server at the last folder sync. Its mail stays here, and its role is
+/// kept for when it comes back, but it takes no role and no moves while it is gone.</param>
 public sealed record MailFolder(
     Guid Id,
     Guid AccountId,
@@ -10,8 +12,13 @@ public sealed record MailFolder(
     string FullName,
     MailFolderRole Role,
     MailFolderRole ServerRole = MailFolderRole.Unknown,
-    MailFolderRoleSource RoleSource = MailFolderRoleSource.Server
-);
+    MailFolderRoleSource RoleSource = MailFolderRoleSource.Server,
+    bool IsMissing = false
+)
+{
+    /// <summary>The role it has now: none while it is missing.</summary>
+    public MailFolderRole EffectiveRole => IsMissing ? MailFolderRole.Unknown : Role;
+}
 
 public enum MailFolderRoleSource
 {

@@ -73,6 +73,7 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
         command.CommandText = FolderSelectSql + """
              WHERE account_id = $account_id
                AND role = $role
+               AND is_missing = 0
              LIMIT 1;
             """;
         AddParameter(command, "$account_id", ToSqliteId(accountId));
@@ -96,7 +97,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
                 full_name,
                 role,
                 server_role,
-                role_source
+                role_source,
+                is_missing
             )
             VALUES (
                 $id,
@@ -105,7 +107,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
                 $full_name,
                 $role,
                 $server_role,
-                $role_source
+                $role_source,
+                $is_missing
             );
             """;
 
@@ -125,7 +128,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
                 full_name,
                 role,
                 server_role,
-                role_source
+                role_source,
+                is_missing
             )
             VALUES (
                 $id,
@@ -134,7 +138,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
                 $full_name,
                 $role,
                 $server_role,
-                $role_source
+                $role_source,
+                $is_missing
             )
             ON CONFLICT(id) DO UPDATE SET
                 account_id = excluded.account_id,
@@ -143,6 +148,7 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
                 role = excluded.role,
                 server_role = excluded.server_role,
                 role_source = excluded.role_source,
+                is_missing = excluded.is_missing,
                 updated_at = CURRENT_TIMESTAMP;
             """;
 
@@ -150,32 +156,73 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task UpsertFromServerAsync(MailFolder folder, Core.Accounts.MailAccount account, CancellationToken cancellationToken = default)
+    public async Task<bool> SaveChangesAsync(
+        IReadOnlyList<MailFolder> before,
+        IReadOnlyList<MailFolder> after,
+        Core.Accounts.MailAccount? fromServer = null,
+        CancellationToken cancellationToken = default)
     {
-        if (folder.AccountId != account.Id)
-            throw new ArgumentException("The folder belongs to another account.", nameof(folder));
+        var previous = before.ToDictionary(folder => folder.Id);
+        var changes = after.Where(folder => !previous.TryGetValue(folder.Id, out var old) || old != folder).ToList();
+        if (changes.Count == 0)
+            return true;
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        // Checked in the same statement, so a sync still talking to an account's old mailbox can't add to the new one
-        command.CommandText = """
-            INSERT INTO folders (id, account_id, name, full_name, role, server_role, role_source)
-            SELECT $id, $account_id, $name, $full_name, $role, $server_role, $role_source
-            WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $account_id AND mailbox_id = $mailbox_id)
-            ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                full_name = excluded.full_name,
-                role = excluded.role,
-                server_role = excluded.server_role,
-                role_source = excluded.role_source,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE folders.account_id = excluded.account_id;
-            """;
+        await using var transaction = connection.BeginTransaction();
 
-        AddFolderParameters(command, folder);
-        AddParameter(command, "$mailbox_id", ToSqliteId(account.MailboxId));
-        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
-            throw new MailboxChangedException();
+        // Checked in the same transaction, so a sync still talking to an account's old mailbox can't add to the new one
+        if (fromServer != null)
+        {
+            await using var check = connection.CreateCommand();
+            check.Transaction = transaction;
+            check.CommandText = "SELECT 1 FROM accounts WHERE id = $account_id AND mailbox_id = $mailbox_id;";
+            AddParameter(check, "$account_id", ToSqliteId(fromServer.Id));
+            AddParameter(check, "$mailbox_id", ToSqliteId(fromServer.MailboxId));
+            if (await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) == null
+                || changes.Any(folder => folder.AccountId != fromServer.Id))
+                throw new MailboxChangedException();
+        }
+
+        foreach (var folder in changes)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            AddFolderParameters(command, folder);
+            if (previous.TryGetValue(folder.Id, out var old))
+            {
+                // Only if the stored folder is still the one the change was worked out from
+                command.CommandText = """
+                    UPDATE folders SET name = $name, full_name = $full_name, role = $role, server_role = $server_role,
+                        role_source = $role_source, is_missing = $is_missing, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = $id AND account_id = $account_id AND name = $old_name AND full_name = $old_full_name
+                      AND role = $old_role AND server_role = $old_server_role AND role_source = $old_role_source
+                      AND is_missing = $old_is_missing;
+                    """;
+                AddParameter(command, "$old_name", old.Name);
+                AddParameter(command, "$old_full_name", old.FullName);
+                AddParameter(command, "$old_role", (int)old.Role);
+                AddParameter(command, "$old_server_role", (int)old.ServerRole);
+                AddParameter(command, "$old_role_source", (int)old.RoleSource);
+                AddParameter(command, "$old_is_missing", old.IsMissing ? 1 : 0);
+            }
+            else
+            {
+                command.CommandText = """
+                    INSERT INTO folders (id, account_id, name, full_name, role, server_role, role_source, is_missing)
+                    SELECT $id, $account_id, $name, $full_name, $role, $server_role, $role_source, $is_missing
+                    WHERE NOT EXISTS (SELECT 1 FROM folders WHERE id = $id OR (account_id = $account_id AND full_name = $full_name));
+                    """;
+            }
+
+            if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            {
+                await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return false;
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     public async Task<MailFolderSyncState?> GetSyncStateAsync(
@@ -231,6 +278,7 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
         AddParameter(command, "$role", (int)folder.Role);
         AddParameter(command, "$server_role", (int)folder.ServerRole);
         AddParameter(command, "$role_source", (int)folder.RoleSource);
+        AddParameter(command, "$is_missing", folder.IsMissing ? 1 : 0);
     }
 
     private static MailFolder ReadFolder(SqliteDataReader reader)
@@ -242,7 +290,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
             reader.GetString(reader.GetOrdinal("full_name")),
             (MailFolderRole)reader.GetInt32(reader.GetOrdinal("role")),
             (MailFolderRole)reader.GetInt32(reader.GetOrdinal("server_role")),
-            (MailFolderRoleSource)reader.GetInt32(reader.GetOrdinal("role_source")));
+            (MailFolderRoleSource)reader.GetInt32(reader.GetOrdinal("role_source")),
+            GetBoolean(reader, "is_missing"));
     }
 
     private const string FolderSelectSql = """
@@ -253,7 +302,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
             full_name,
             role,
             server_role,
-            role_source
+            role_source,
+            is_missing
         FROM folders
         """;
 }

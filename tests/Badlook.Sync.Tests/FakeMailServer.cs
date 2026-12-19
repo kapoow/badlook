@@ -26,6 +26,9 @@ internal sealed class FakeMailServer : IMailServerConnector
     /// <summary>Runs as a Seen change reaches the server, before it is applied.</summary>
     public Func<bool, Task>? BeforeSetRead { get; set; }
 
+    /// <summary>The folder list comes back without the inbox, like a partial answer.</summary>
+    public bool ListWithoutInbox { get; set; }
+
     /// <summary>Every Seen value stored, in order.</summary>
     public List<bool> StoredReadStates { get; } = [];
 
@@ -177,8 +180,9 @@ internal sealed class FakeMailServer : IMailServerConnector
         public Task<IReadOnlyList<RemoteMailFolder>> ListFoldersAsync(CancellationToken cancellationToken = default)
         {
             var inbox = server.Inbox;
-            return Task.FromResult<IReadOnlyList<RemoteMailFolder>>(
-                [new RemoteMailFolder(inbox.Name, inbox.FullName, inbox.Role), .. server.ExtraFolders]);
+            return Task.FromResult<IReadOnlyList<RemoteMailFolder>>(server.ListWithoutInbox
+                ? [.. server.ExtraFolders]
+                : [new RemoteMailFolder(inbox.Name, inbox.FullName, inbox.Role), .. server.ExtraFolders]);
         }
 
         private void CheckGeneration(string name, uint expected)

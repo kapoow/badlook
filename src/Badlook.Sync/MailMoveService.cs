@@ -169,23 +169,29 @@ public sealed class MailMoveService
     private async Task PushCurrentAsync(MailAccount account, PendingMessageMove move, IMailServerConnection connection, CancellationToken cancellationToken)
     {
         var source = await _folderRepository.GetByIdAsync(move.FolderId, cancellationToken);
-        if (source == null)
+        var chosenTarget = move.TargetFolderId is { } chosenId
+            ? await _folderRepository.GetByIdAsync(chosenId, cancellationToken)
+            : null;
+        if (source == null || source.IsMissing || chosenTarget is { IsMissing: true })
         {
+            // Nothing can happen on the server; the message shows again where it was, to move it elsewhere
+            if (source != null)
+                Console.WriteLine("Queued move cancelled: its folder is no longer on the server");
             await _pendingMoves.DeleteAsync(move.MessageId, cancellationToken);
             return;
         }
 
         if (move.Kind == MessageMoveKind.DeletePermanently)
         {
-            if (source.AccountId != account.Id || source.Role != MailFolderRole.Trash)
+            if (source.AccountId != account.Id || source.EffectiveRole != MailFolderRole.Trash)
                 throw new InvalidOperationException("Trash changed. Permanent deletion stopped.");
             await connection.DeleteMessageAsync(source.FullName, move.UidValidity, move.ImapUid, cancellationToken);
             await _messageRepository.DeleteAsync(move.MessageId, cancellationToken);
             return;
         }
 
-        var target = move.TargetFolderId is { } targetId
-            ? await _folderRepository.GetByIdAsync(targetId, cancellationToken)
+        var target = move.TargetFolderId != null
+            ? chosenTarget
             : await GetOrCreateRoleFolderAsync(account, move.TargetRole, connection, cancellationToken);
         if (target == null || target.AccountId != account.Id)
             throw new InvalidOperationException("The folder to move to is gone.");
@@ -210,16 +216,19 @@ public sealed class MailMoveService
         var created = await connection.CreateFolderAsync(ArchiveFolderName, role, cancellationToken);
         Console.WriteLine("Created folder for the account");
 
-        // Stored like a synced folder; it is an Archive by what the server says or by its name
-        var folders = (await _folderRepository.ListByAccountAsync(account.Id, cancellationToken)).ToList();
-        var folder = folders.FirstOrDefault(other => other.FullName == created.FullName)
-                     ?? new MailFolder(Guid.NewGuid(), account.Id, created.Name, created.FullName, MailFolderRole.Unknown, created.Role);
-        folders.RemoveAll(other => other.Id == folder.Id);
-        folders.Add(folder with { ServerRole = created.Role });
-
-        foreach (var resolved in FolderRoles.Resolve(folders))
+        // Stored like a synced folder; it is an Archive by what the server says or by its name.
+        // Saved in one go; if a sync or a role choice got in between, worked out again from what is stored now.
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            await _folderRepository.UpsertFromServerAsync(resolved, account, cancellationToken);
+            var before = await _folderRepository.ListByAccountAsync(account.Id, cancellationToken);
+            var folders = before.ToList();
+            var folder = folders.FirstOrDefault(other => other.FullName == created.FullName)
+                         ?? new MailFolder(Guid.NewGuid(), account.Id, created.Name, created.FullName, MailFolderRole.Unknown, created.Role);
+            folders.RemoveAll(other => other.Id == folder.Id);
+            folders.Add(folder with { ServerRole = created.Role, IsMissing = false });
+
+            if (await _folderRepository.SaveChangesAsync(before, FolderRoles.Resolve(folders), account, cancellationToken))
+                break;
         }
 
         return await _folderRepository.GetByRoleAsync(account.Id, role, cancellationToken)

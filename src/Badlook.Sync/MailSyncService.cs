@@ -174,42 +174,34 @@ public sealed class MailSyncService
         CancellationToken cancellationToken)
     {
         var remoteFolders = await connection.ListFoldersAsync(cancellationToken);
-        var local = (await _folderRepository.ListByAccountAsync(account.Id, cancellationToken))
-            .ToDictionary(folder => folder.FullName, StringComparer.Ordinal);
+        var before = await _folderRepository.ListByAccountAsync(account.Id, cancellationToken);
+        var remote = remoteFolders.GroupBy(folder => folder.FullName, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
 
-        // Record what the server announces now; new folders start without a role
-        var folders = local.Values.ToList();
-        foreach (var remoteFolder in remoteFolders)
+        // A list without the inbox isn't a full one: then no folder counts as gone
+        var complete = remoteFolders.Any(folder => folder.Role == MailFolderRole.Inbox || folder.FullName.Equals("INBOX", StringComparison.OrdinalIgnoreCase));
+
+        // Record what the server announces now; new folders start without a role. A folder the server no longer
+        // has keeps its mail here but takes no role or moves until it comes back.
+        var folders = before.Select(folder => remote.TryGetValue(folder.FullName, out var found)
+                ? folder with { Name = found.Name, ServerRole = found.Role, IsMissing = false }
+                : complete ? folder with { IsMissing = true } : folder)
+            .ToList();
+        var known = before.Select(folder => folder.FullName).ToHashSet(StringComparer.Ordinal);
+        folders.AddRange(remote.Values.Where(folder => !known.Contains(folder.FullName)).Select(folder => new MailFolder(
+            Guid.NewGuid(), account.Id, folder.Name, folder.FullName, MailFolderRole.Unknown, folder.Role)));
+
+        // Roles are worked out again each time, so a server that starts announcing them is picked up.
+        // All in one go, and not over a role the user chose meanwhile: then the next sync does it.
+        var resolved = FolderRoles.Resolve(folders);
+        if (!await _folderRepository.SaveChangesAsync(before, resolved, account, cancellationToken))
         {
-            if (local.TryGetValue(remoteFolder.FullName, out var existing))
-            {
-                folders[folders.IndexOf(existing)] = existing with { Name = remoteFolder.Name, ServerRole = remoteFolder.Role };
-            }
-            else
-            {
-                folders.Add(new MailFolder(
-                    Guid.NewGuid(),
-                    account.Id,
-                    remoteFolder.Name,
-                    remoteFolder.FullName,
-                    MailFolderRole.Unknown,
-                    remoteFolder.Role));
-            }
+            Console.WriteLine("Folders changed during the sync; their roles are updated next time");
+            return 0;
         }
 
-        // Roles are worked out again each time, so a server that starts announcing them is picked up
-        var changed = 0;
-        foreach (var folder in FolderRoles.Resolve(folders))
-        {
-            var before = local.GetValueOrDefault(folder.FullName);
-            if (before == folder)
-                continue;
-
-            await _folderRepository.UpsertFromServerAsync(folder, account, cancellationToken);
-            changed++;
-        }
-
-        return changed;
+        var previous = before.ToDictionary(folder => folder.Id);
+        return resolved.Count(folder => !previous.TryGetValue(folder.Id, out var old) || old != folder);
     }
 
     private async Task SyncAllFolderMessagesAsync(
@@ -225,7 +217,8 @@ public sealed class MailSyncService
         if ((await _accountRepository.GetByIdAsync(account.Id, cancellationToken))?.MailboxId != account.MailboxId)
             throw new MailboxChangedException();
 
-        foreach (var localFolder in localFolders)
+        // A folder the server no longer has can't be synced; its mail stays as it was
+        foreach (var localFolder in localFolders.Where(folder => !folder.IsMissing))
         {
             try
             {

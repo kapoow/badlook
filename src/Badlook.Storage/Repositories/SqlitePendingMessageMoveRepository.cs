@@ -24,11 +24,11 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
             SELECT m.id, $kind, $target_folder_id, $target_role
             FROM messages m JOIN folders f ON m.folder_id = f.id AND f.account_id = m.account_id
             WHERE m.id = $message_id AND m.account_id = $account AND m.folder_id = $source
-              AND m.imap_uid = $uid AND m.uid_validity = $validity
+              AND m.imap_uid = $uid AND m.uid_validity = $validity AND f.is_missing = 0
               AND ($permanent = 0 OR (f.role = $trash AND f.uid_validity = $validity AND $validity > 0))
               AND ($target_folder_id IS NULL OR EXISTS (
                   SELECT 1 FROM folders t WHERE t.id = $target_folder_id AND t.account_id = m.account_id
-                    AND t.role = $target_role AND t.id <> m.folder_id))
+                    AND t.role = $target_role AND t.id <> m.folder_id AND t.is_missing = 0))
             ON CONFLICT(message_id) DO NOTHING;
             """;
         AddParameter(command, "$message_id", ToSqliteId(source.Id));

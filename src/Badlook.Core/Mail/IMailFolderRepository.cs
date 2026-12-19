@@ -21,10 +21,17 @@ public interface IMailFolderRepository
     Task UpsertAsync(MailFolder folder, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Like <see cref="UpsertAsync"/>, for a folder read from <paramref name="account"/>'s server. Throws
+    /// Saves an account's folder changes in one transaction: each folder in <paramref name="after"/> that is new or
+    /// differs from its version in <paramref name="before"/>. Returns false, saving nothing, if any of those folders
+    /// changed in the store since <paramref name="before"/> was read (e.g. a role chosen during a sync).
+    /// With <paramref name="fromServer"/> (folders read from that account's server) throws
     /// <see cref="MailboxChangedException"/> if the account now uses another mailbox.
     /// </summary>
-    Task UpsertFromServerAsync(MailFolder folder, Accounts.MailAccount account, CancellationToken cancellationToken = default);
+    Task<bool> SaveChangesAsync(
+        IReadOnlyList<MailFolder> before,
+        IReadOnlyList<MailFolder> after,
+        Accounts.MailAccount? fromServer = null,
+        CancellationToken cancellationToken = default);
 
     Task<MailFolderSyncState?> GetSyncStateAsync(Guid folderId, CancellationToken cancellationToken = default);
 

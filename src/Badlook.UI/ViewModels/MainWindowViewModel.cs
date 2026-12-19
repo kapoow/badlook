@@ -526,15 +526,17 @@ public partial class MainWindowViewModel : ViewModelBase
                 _accountBrushes[account.Id]));
 
             var folders = await _folderRepository!.ListByAccountAsync(account.Id);
-            foreach (var folder in folders.OrderBy(f => f.Role == MailFolderRole.Unknown).ThenBy(f => f.Role).ThenBy(f => f.Name))
+            foreach (var folder in folders.OrderBy(f => f.EffectiveRole == MailFolderRole.Unknown).ThenBy(f => f.EffectiveRole).ThenBy(f => f.Name))
             {
                 var unread = await _messageRepository!.GetUnreadCountByFolderAsync(folder.Id);
-                if (folder.Role == MailFolderRole.Inbox)
+                if (folder.EffectiveRole == MailFolderRole.Inbox)
                 {
                     unifiedUnread += unread;
                 }
 
-                accountItems.Add(new FolderItemViewModel(folder.Id, account.Id, GetFolderDisplayName(folder), FormatCount(unread), folder.Role));
+                // A folder gone from the server shows by its own name, without a role, until it comes back
+                var shown = folder with { Role = folder.EffectiveRole };
+                accountItems.Add(new FolderItemViewModel(folder.Id, account.Id, GetFolderDisplayName(shown), FormatCount(unread), shown.Role));
             }
         }
 

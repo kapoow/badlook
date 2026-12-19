@@ -46,6 +46,7 @@ public static class SqliteMigrations
             """),
         // The Message-Id a draft was being sent under, until the outcome is known
         new(16, "Draft send attempts", "ALTER TABLE drafts ADD COLUMN send_message_id TEXT NULL;"),
+        new(17, "Folders missing on the server", "ALTER TABLE folders ADD COLUMN is_missing INTEGER NOT NULL DEFAULT 0;"),
     ];
 
     public static int LatestVersion => All[^1].Version;

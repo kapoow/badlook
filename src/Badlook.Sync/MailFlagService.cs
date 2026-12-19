@@ -148,7 +148,7 @@ public sealed class MailFlagService
         CancellationToken cancellationToken)
     {
         var folder = await _folderRepository.GetByIdAsync(change.FolderId, cancellationToken);
-        if (folder == null)
+        if (folder is null or { IsMissing: true })
         {
             // The message's folder is gone locally; nothing left to push to
             await _pendingChanges.DeleteAsync(change, cancellationToken);
