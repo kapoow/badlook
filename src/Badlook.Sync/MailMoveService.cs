@@ -19,6 +19,10 @@ public sealed class MailMoveService
     private readonly IMailServerConnector _connector;
     private readonly ICredentialStore _credentialStore;
 
+    // One move at a time (direct ones from the app and the sync's), each re-reading its queue entry first,
+    // so two pushes of one move can't both act on it
+    private readonly SemaphoreSlim _pushLock = new(1, 1);
+
     public MailMoveService(
         IAccountRepository accountRepository,
         IMailFolderRepository folderRepository,
@@ -147,7 +151,22 @@ public sealed class MailMoveService
         return new PendingPushResult(remaining, paused);
     }
 
-    private async Task PushAsync(MailAccount account, PendingMessageMove move, IMailServerConnection connection, CancellationToken cancellationToken)
+    private async Task PushAsync(MailAccount account, PendingMessageMove queued, IMailServerConnection connection, CancellationToken cancellationToken)
+    {
+        await _pushLock.WaitAsync(cancellationToken);
+        try
+        {
+            // Done by another push while this one waited
+            if (await _pendingMoves.GetAsync(queued.MessageId, cancellationToken) is { } move)
+                await PushCurrentAsync(account, move, connection, cancellationToken);
+        }
+        finally
+        {
+            _pushLock.Release();
+        }
+    }
+
+    private async Task PushCurrentAsync(MailAccount account, PendingMessageMove move, IMailServerConnection connection, CancellationToken cancellationToken)
     {
         var source = await _folderRepository.GetByIdAsync(move.FolderId, cancellationToken);
         if (source == null)

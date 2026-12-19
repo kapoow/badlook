@@ -87,6 +87,57 @@ public sealed class MailMoveServiceTests
     }
 
     [Fact]
+    public async Task TwoPushesOfOneMove_MoveItOnceAndKeepTheMessage()
+    {
+        await InitializeAsync(withArchive: true);
+        var message = await InboxMessageAsync(1);
+        var service = CreateService();
+        await service.ArchiveAsync(message.Id);
+
+        // The sync picks the move up while the app's own push of it is on its way
+        Task<bool>? second = null;
+        _server.BeforeMove = async () =>
+        {
+            if (second != null)
+                return;
+            second = Task.Run(() => service.TryPushAsync(message.Id));
+            await Task.Delay(100);
+        };
+        Assert.True(await service.TryPushAsync(message.Id));
+        Assert.True(await second!);
+
+        Assert.Single(_server.Moved);
+        Assert.Equal(message.Id, Assert.Single(await ListAsync(MailFolderRole.Archive)).Id);
+    }
+
+    [Fact]
+    public async Task LateReadPush_CantUndoANewerUnread()
+    {
+        await InitializeAsync(withArchive: false);
+        var message = await InboxMessageAsync(1);
+        var flags = new MailFlagService(_database.Accounts, _database.Folders, _database.Messages, _database.PendingFlagChanges, _server, new FakeCredentialStore());
+        await flags.SetReadStateAsync(message.Id, true);
+
+        // Marked unread again, and pushed, while the push of "read" is on its way
+        Task<bool>? newer = null;
+        _server.BeforeSetRead = async _ =>
+        {
+            if (newer != null)
+                return;
+            await flags.SetReadStateAsync(message.Id, false);
+            newer = Task.Run(() => flags.TryPushAsync(message.Id, MessageFlagKind.Seen));
+            await Task.Delay(100);
+        };
+        Assert.True(await flags.TryPushAsync(message.Id, MessageFlagKind.Seen));
+        Assert.True(await newer!);
+
+        Assert.Equal([true, false], _server.StoredReadStates);
+        Assert.False(_server.Inbox.Messages[1].IsRead);
+        Assert.Null(await _database.PendingFlagChanges.GetAsync(message.Id, MessageFlagKind.Seen));
+        Assert.False((await _database.Messages.GetByIdAsync(message.Id))!.IsRead);
+    }
+
+    [Fact]
     public async Task Delete_MovesToTrash_AndFromTrashDeletesForGood()
     {
         await InitializeAsync(withArchive: true);

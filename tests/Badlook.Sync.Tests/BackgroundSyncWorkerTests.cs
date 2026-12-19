@@ -149,6 +149,70 @@ public sealed class BackgroundSyncWorkerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => worker.ChangeInterval(TimeSpan.Zero));
     }
 
+    [Fact]
+    public async Task OnlyARequestThatAsksRetriesPausedChanges()
+    {
+        var asked = new List<bool>();
+        await using var worker = new BackgroundSyncWorker((_, _, retryPaused) =>
+        {
+            asked.Add(retryPaused);
+            return Task.FromResult(Ok);
+        }, interval: null);
+
+        await worker.SyncNowAsync();
+        await worker.SyncNowAsync(retryPaused: true);
+
+        Assert.Equal([false, true], asked);
+    }
+
+    [Fact]
+    public async Task ACancellationFromElsewhere_IsReportedAndSyncingGoesOn()
+    {
+        var runs = 0;
+        Exception? reported = null;
+        var worker = new BackgroundSyncWorker(_ =>
+        {
+            if (Interlocked.Increment(ref runs) == 1)
+                throw new TaskCanceledException("A timeout, not a stop");
+            return Task.FromResult(Ok);
+        }, TimeSpan.FromMilliseconds(40));
+        worker.SyncCompleted += (_, error) => reported ??= error;
+
+        worker.Start(syncNow: true);
+        await WaitUntilAsync(() => Volatile.Read(ref runs) >= 2);
+        await worker.DisposeAsync();
+
+        Assert.IsType<TaskCanceledException>(reported);
+    }
+
+    [Fact]
+    public async Task Dispose_WaitsForARequestedSync()
+    {
+        var started = new TaskCompletionSource();
+        var finished = false;
+        var worker = new BackgroundSyncWorker(async token =>
+        {
+            started.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            finally
+            {
+                await Task.Delay(50, CancellationToken.None);
+                finished = true;
+            }
+            return Ok;
+        }, interval: null);
+
+        var request = worker.SyncNowAsync();
+        await started.Task;
+        await worker.DisposeAsync();
+
+        Assert.True(finished);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);

@@ -17,6 +17,10 @@ public sealed class MailFlagService
     private readonly IMailServerConnector _connector;
     private readonly ICredentialStore _credentialStore;
 
+    // One push at a time (direct ones from the app and the sync's), each re-reading its change first,
+    // so an older value can't reach the server after a newer one
+    private readonly SemaphoreSlim _pushLock = new(1, 1);
+
     public MailFlagService(
         IAccountRepository accountRepository,
         IMailFolderRepository folderRepository,
@@ -38,11 +42,7 @@ public sealed class MailFlagService
     /// </summary>
     public async Task SetReadStateAsync(Guid messageId, bool isRead, CancellationToken cancellationToken = default)
     {
-        var message = await _messageRepository.GetByIdAsync(messageId, cancellationToken)
-                      ?? throw new InvalidOperationException($"Message {messageId} not found.");
-
-        await _messageRepository.SetReadStateAsync(messageId, isRead, cancellationToken);
-        await _pendingChanges.QueueAsync(message, MessageFlagKind.Seen, isRead, cancellationToken);
+        await _pendingChanges.SetAndQueueAsync(messageId, MessageFlagKind.Seen, isRead, cancellationToken);
     }
 
     /// <summary>
@@ -125,6 +125,24 @@ public sealed class MailFlagService
     }
 
     private async Task<bool> PushAsync(
+        PendingFlagChange queued,
+        IMailServerConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await _pushLock.WaitAsync(cancellationToken);
+        try
+        {
+            // Sent by another push, or replaced by a newer value, while this one waited
+            var change = await _pendingChanges.GetAsync(queued.MessageId, queued.Flag, cancellationToken);
+            return change == null || await PushCurrentAsync(change, connection, cancellationToken);
+        }
+        finally
+        {
+            _pushLock.Release();
+        }
+    }
+
+    private async Task<bool> PushCurrentAsync(
         PendingFlagChange change,
         IMailServerConnection connection,
         CancellationToken cancellationToken)

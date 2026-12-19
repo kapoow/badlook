@@ -160,7 +160,7 @@ public partial class MainWindowViewModel
     {
         try
         {
-            await Task.Run(queue);
+            await TrackLocalWrite(Task.Run(queue));
         }
         catch (InvalidOperationException ex)
         {

@@ -44,6 +44,10 @@ public partial class MainWindowViewModel : ViewModelBase
     private IReadOnlyList<MailAccount> _accounts = [];
     private Dictionary<Guid, IBrush> _accountBrushes = [];
 
+    // Changes the user made that are still being written to the store; the app waits for them on exit
+    private readonly List<Task> _localWrites = [];
+    private static readonly TimeSpan LocalWriteTimeout = TimeSpan.FromSeconds(10);
+
     public MainWindowViewModel()
     {
         Folders = new ObservableCollection<FolderItemViewModel>();
@@ -253,12 +257,52 @@ public partial class MainWindowViewModel : ViewModelBase
         if (!await SaveOpenDraftsAsync())
             return false;
 
+        await WaitForLocalWritesAsync();
+
         if (_syncWorker != null)
         {
             try { await _syncWorker.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)); }
             catch (Exception ex) { Console.WriteLine($"Sync shutdown failed: {ex.GetType().Name}"); }
         }
         return true;
+    }
+
+    /// <summary>
+    /// Registers a write of the user's change to the store, so exiting waits for it.
+    /// </summary>
+    private Task TrackLocalWrite(Task write)
+    {
+        lock (_localWrites)
+        {
+            _localWrites.RemoveAll(pending => pending.IsCompleted);
+            _localWrites.Add(write);
+        }
+
+        return write;
+    }
+
+    private async Task WaitForLocalWritesAsync()
+    {
+        Task[] pending;
+        lock (_localWrites)
+        {
+            pending = _localWrites.Where(write => !write.IsCompleted).ToArray();
+        }
+
+        // Draft saves and deletions hold this lock while they write
+        var draftsIdle = await _draftStoreLock.WaitAsync(LocalWriteTimeout);
+        if (draftsIdle)
+            _draftStoreLock.Release();
+
+        try
+        {
+            await Task.WhenAll(pending).WaitAsync(LocalWriteTimeout);
+        }
+        catch (Exception ex)
+        {
+            // A failed write was already reported; a stuck one doesn't keep the app open for good
+            Console.WriteLine($"Local changes at exit: {ex.GetType().Name}");
+        }
     }
 
     public void ApplyLoadError(Exception exception)
@@ -282,7 +326,8 @@ public partial class MainWindowViewModel : ViewModelBase
         if (IsSyncing || _syncWorker == null)
             return;
 
-        await _syncWorker.SyncNowAsync(includeHistory);
+        // The user asked: changes paused after repeated failures are tried again too
+        await _syncWorker.SyncNowAsync(includeHistory, retryPaused: true);
     }
 
     private void OnSyncStarted()
@@ -607,8 +652,7 @@ public partial class MainWindowViewModel : ViewModelBase
         try
         {
             // Saved locally and queued for the server in one step
-            await Task.Run(() => flagService.SetReadStateAsync(messageId, isRead));
-            await RefreshCountsAsync();
+            await TrackLocalWrite(Task.Run(() => flagService.SetReadStateAsync(messageId, isRead)));
         }
         catch (Exception ex)
         {
@@ -625,6 +669,16 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             return;
+        }
+
+        // The change is stored; a failing count refresh doesn't undo it
+        try
+        {
+            await RefreshCountsAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed to refresh unread counts: {ex.GetType().Name}");
         }
 
         // Try the server right away; if that fails the change stays queued for the next sync

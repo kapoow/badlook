@@ -7,6 +7,12 @@ public interface IPendingFlagChangeRepository
     /// </summary>
     Task QueueAsync(MailMessage message, MessageFlagKind flag, bool value, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Sets the flag on the stored message and queues it for the server, both or neither.
+    /// Throws <see cref="InvalidOperationException"/> if the message is gone.
+    /// </summary>
+    Task SetAndQueueAsync(Guid messageId, MessageFlagKind flag, bool value, CancellationToken cancellationToken = default);
+
     Task<PendingFlagChange?> GetAsync(Guid messageId, MessageFlagKind flag, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<PendingFlagChange>> ListByAccountAsync(Guid accountId, CancellationToken cancellationToken = default);

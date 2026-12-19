@@ -22,6 +22,15 @@ internal sealed class FakeMailServer : IMailServerConnector
 
     /// <summary>Runs once a draft is stored, before its old copies go and the client hears back.</summary>
     public Func<Task>? AfterDraftAppend { get; set; }
+
+    /// <summary>Runs as a Seen change reaches the server, before it is applied.</summary>
+    public Func<bool, Task>? BeforeSetRead { get; set; }
+
+    /// <summary>Every Seen value stored, in order.</summary>
+    public List<bool> StoredReadStates { get; } = [];
+
+    /// <summary>Runs as a move reaches the server, before it is applied.</summary>
+    public Func<Task>? BeforeMove { get; set; }
     public uint MoveTargetValidity { get; set; } = 1;
 
     /// <summary>
@@ -279,31 +288,35 @@ internal sealed class FakeMailServer : IMailServerConnector
             return Task.CompletedTask;
         }
 
-        public Task SetReadStateAsync(string folderFullName, uint expectedValidity, uint uid, bool isRead, CancellationToken cancellationToken = default)
+        public async Task SetReadStateAsync(string folderFullName, uint expectedValidity, uint uid, bool isRead, CancellationToken cancellationToken = default)
         {
             CheckGeneration(folderFullName, expectedValidity);
             server.SetFlagCalls++;
             if (server.FailSetFlags)
                 throw new IOException("STORE failed");
+            if (server.BeforeSetRead is { } beforeSetRead)
+                await beforeSetRead(isRead);
 
             var message = server.Inbox.Messages[uid];
             server.Inbox.SetFlags(uid, isRead, message.IsFlagged);
-            return Task.CompletedTask;
+            server.StoredReadStates.Add(isRead);
         }
 
-        public Task<MessageMoveResult> MoveAsync(string sourceFolderFullName, uint expectedValidity, uint uid, string targetFolderFullName, CancellationToken cancellationToken = default)
+        public async Task<MessageMoveResult> MoveAsync(string sourceFolderFullName, uint expectedValidity, uint uid, string targetFolderFullName, CancellationToken cancellationToken = default)
         {
             CheckGeneration(sourceFolderFullName, expectedValidity);
             if (server.FailMoves)
                 throw new IOException("MOVE failed");
+            if (server.BeforeMove is { } beforeMove)
+                await beforeMove();
 
             if (!server.Inbox.Messages.ContainsKey(uid))
-                return Task.FromResult(new MessageMoveResult(false, null));
+                return new MessageMoveResult(false, null);
 
             server.Inbox.Delete(uid);
             var newUid = server._nextMovedUid++;
             server.Moved.Add((targetFolderFullName, uid, newUid));
-            return Task.FromResult(new MessageMoveResult(true, server.SupportsUidPlus ? newUid : null, server.MoveTargetValidity));
+            return new MessageMoveResult(true, server.SupportsUidPlus ? newUid : null, server.MoveTargetValidity);
         }
 
         public Task<bool> DeleteMessageAsync(string folderFullName, uint expectedValidity, uint uid, CancellationToken cancellationToken = default)

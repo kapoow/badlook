@@ -18,20 +18,51 @@ public sealed class SqlitePendingFlagChangeRepository : SqliteRepositoryBase, IP
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO pending_flag_changes (message_id, flag, value)
-            VALUES ($message_id, $flag, $value)
-            ON CONFLICT(message_id, flag) DO UPDATE SET
-                value = excluded.value,
-                attempts = 0,
-                last_error = NULL,
-                updated_at = CURRENT_TIMESTAMP;
-            """;
+        command.CommandText = QueueSql;
         AddParameter(command, "$message_id", ToSqliteId(message.Id));
         AddParameter(command, "$flag", (int)flag);
         AddParameter(command, "$value", value ? 1 : 0);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    public async Task SetAndQueueAsync(Guid messageId, MessageFlagKind flag, bool value, CancellationToken cancellationToken = default)
+    {
+        var column = flag switch
+        {
+            MessageFlagKind.Seen => "is_read",
+            MessageFlagKind.Flagged => "is_flagged",
+            _ => throw new ArgumentOutOfRangeException(nameof(flag)),
+        };
+
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        await using var update = connection.CreateCommand();
+        update.Transaction = transaction;
+        update.CommandText = $"UPDATE messages SET {column} = $value, updated_at = CURRENT_TIMESTAMP WHERE id = $message_id;";
+        AddParameter(update, "$message_id", ToSqliteId(messageId));
+        AddParameter(update, "$value", value ? 1 : 0);
+        if (await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            throw new InvalidOperationException("The message is gone.");
+
+        await using var queue = connection.CreateCommand();
+        queue.Transaction = transaction;
+        queue.CommandText = QueueSql;
+        AddParameter(queue, "$message_id", ToSqliteId(messageId));
+        AddParameter(queue, "$flag", (int)flag);
+        AddParameter(queue, "$value", value ? 1 : 0);
+        await queue.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private const string QueueSql = """
+        INSERT INTO pending_flag_changes (message_id, flag, value)
+        VALUES ($message_id, $flag, $value)
+        ON CONFLICT(message_id, flag) DO UPDATE SET
+            value = excluded.value,
+            attempts = 0,
+            last_error = NULL,
+            updated_at = CURRENT_TIMESTAMP;
+        """;
 
     public async Task<PendingFlagChange?> GetAsync(
         Guid messageId,

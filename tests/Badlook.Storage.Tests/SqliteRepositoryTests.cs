@@ -269,7 +269,7 @@ public sealed class SqliteRepositoryTests
     }
 
     [Fact]
-    public async Task PendingFlagChanges_CoalesceCompleteOnlyMatchingValueAndBlockServerFlags()
+    public async Task PendingFlagChanges_CoalesceCompleteOnlyMatchingValueAndHoldOnlyTheQueuedFlag()
     {
         var databasePath = await CreateInitializedDatabaseAsync();
         var accounts = new SqliteAccountRepository(databasePath);
@@ -296,9 +296,13 @@ public sealed class SqliteRepositoryTests
         await pending.CompleteAsync(first);
         Assert.NotNull(await pending.GetAsync(message.Id, MessageFlagKind.Seen));
 
-        // While queued, server flags for the message are not applied
-        var changed = await messages.UpdateFlagsAsync(inbox.Id, new[] { new MessageFlagState(7, true, true) });
-        Assert.Equal(0, changed);
+        // While Seen is queued its local value stays; the star still follows the server
+        var readBefore = (await messages.GetByIdAsync(message.Id))!.IsRead;
+        var changed = await messages.UpdateFlagsAsync(inbox.Id, new[] { new MessageFlagState(7, !readBefore, true) });
+        Assert.Equal(1, changed);
+        var updated = (await messages.GetByIdAsync(message.Id))!;
+        Assert.Equal((readBefore, true), (updated.IsRead, updated.IsFlagged));
+        Assert.Equal(0, await messages.UpdateFlagsAsync(inbox.Id, new[] { new MessageFlagState(7, !readBefore, true) }));
 
         await pending.RecordFailureAsync(listed, "offline");
         var failed = (await pending.GetAsync(message.Id, MessageFlagKind.Seen))!;
@@ -308,6 +312,48 @@ public sealed class SqliteRepositoryTests
         // Deleting the message drops its queued changes
         await messages.DeleteByUidsAsync(inbox.Id, new uint[] { 7 });
         Assert.Empty(await pending.ListByAccountAsync(account.Id));
+    }
+
+    [Fact]
+    public async Task SetAndQueue_StoresTheFlagAndItsQueueEntryTogether()
+    {
+        var databasePath = await CreateInitializedDatabaseAsync();
+        var accounts = new SqliteAccountRepository(databasePath);
+        var folders = new SqliteMailFolderRepository(databasePath);
+        var messages = new SqliteMailMessageRepository(databasePath);
+        var pending = new SqlitePendingFlagChangeRepository(databasePath);
+        var account = CreateAccount();
+        var inbox = new MailFolder(Guid.NewGuid(), account.Id, "Inbox", "INBOX", MailFolderRole.Inbox);
+        var message = CreateMessage(account.Id, inbox.Id, 7, DateTimeOffset.UtcNow);
+        await accounts.UpsertAsync(account);
+        await folders.UpsertAsync(inbox);
+        await messages.AddAsync(message);
+        var before = (await messages.GetByIdAsync(message.Id))!.IsRead;
+
+        // The queue entry can't be written: the read state stays as it was
+        await ExecuteAsync(databasePath, """
+            CREATE TRIGGER fail_queue BEFORE INSERT ON pending_flag_changes
+            BEGIN SELECT RAISE(ABORT, 'Simulated write error'); END;
+            """);
+        await Assert.ThrowsAnyAsync<Exception>(() => pending.SetAndQueueAsync(message.Id, MessageFlagKind.Seen, !before));
+        Assert.Equal(before, (await messages.GetByIdAsync(message.Id))!.IsRead);
+        Assert.Null(await pending.GetAsync(message.Id, MessageFlagKind.Seen));
+
+        await ExecuteAsync(databasePath, "DROP TRIGGER fail_queue;");
+        await pending.SetAndQueueAsync(message.Id, MessageFlagKind.Seen, !before);
+        Assert.Equal(!before, (await messages.GetByIdAsync(message.Id))!.IsRead);
+        Assert.Equal(!before, (await pending.GetAsync(message.Id, MessageFlagKind.Seen))!.Value);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pending.SetAndQueueAsync(Guid.NewGuid(), MessageFlagKind.Seen, true));
+    }
+
+    private static async Task ExecuteAsync(string databasePath, string sql)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={databasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
     }
 
     [Fact]

@@ -26,7 +26,8 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
     {
     }
 
-    private BackgroundSyncWorker(Func<CancellationToken, bool, bool, Task<MailSyncResult>> sync, TimeSpan? interval)
+    /// <param name="sync">Takes the stop token, whether to include older mail, and whether to retry paused changes.</param>
+    internal BackgroundSyncWorker(Func<CancellationToken, bool, bool, Task<MailSyncResult>> sync, TimeSpan? interval)
     {
         ValidateInterval(interval);
 
@@ -61,9 +62,11 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
     /// <summary>
     /// Syncs now. If a sync is already running, waits for it and then syncs again.
     /// </summary>
-    public Task<MailSyncResult?> SyncNowAsync(bool includeHistory = false)
+    /// <param name="retryPaused">Also retry changes paused after repeated failures: only when the user asked
+    /// for a sync, not for a refresh after sending or an account change.</param>
+    public Task<MailSyncResult?> SyncNowAsync(bool includeHistory = false, bool retryPaused = false)
     {
-        return RunSyncAsync(_stopping.Token, includeHistory, retryPaused: true);
+        return RunSyncAsync(_stopping.Token, includeHistory, retryPaused);
     }
 
     /// <summary>
@@ -150,8 +153,9 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
             {
                 result = await _sync(cancellationToken, includeHistory, retryPaused);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                // Including a cancellation from elsewhere (e.g. a timeout): only stopping the worker ends the loop
                 Console.WriteLine($"Sync error: {ex.GetType().Name}");
                 error = ex;
             }
@@ -179,6 +183,9 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
             }
         }
 
+        // A requested sync isn't part of the loop: wait for it to see the stop too
+        await _syncLock.WaitAsync();
+        _syncLock.Release();
         _stopping.Dispose();
     }
 

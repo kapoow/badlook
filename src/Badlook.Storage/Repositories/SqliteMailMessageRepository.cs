@@ -317,19 +317,26 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
         await using var transaction = connection.BeginTransaction();
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        // A flag waiting to go to the server keeps its local value; the message's other flag still follows
+        // the server, so a checkpoint past this point can't hide it
         command.CommandText = """
             UPDATE messages
-            SET is_read = $is_read,
-                is_flagged = $is_flagged,
+            SET is_read = CASE WHEN EXISTS (SELECT 1 FROM pending_flag_changes p
+                                            WHERE p.message_id = messages.id AND p.flag = $seen)
+                               THEN is_read ELSE $is_read END,
+                is_flagged = CASE WHEN EXISTS (SELECT 1 FROM pending_flag_changes p
+                                               WHERE p.message_id = messages.id AND p.flag = $flagged)
+                                  THEN is_flagged ELSE $is_flagged END,
                 updated_at = CURRENT_TIMESTAMP
             WHERE folder_id = $folder_id
               AND imap_uid = $imap_uid
-              AND (is_read <> $is_read OR is_flagged <> $is_flagged)
-              AND NOT EXISTS (
-                  SELECT 1 FROM pending_flag_changes
-                  WHERE pending_flag_changes.message_id = messages.id
-              );
+              AND ((is_read <> $is_read AND NOT EXISTS (SELECT 1 FROM pending_flag_changes p
+                                                        WHERE p.message_id = messages.id AND p.flag = $seen))
+                OR (is_flagged <> $is_flagged AND NOT EXISTS (SELECT 1 FROM pending_flag_changes p
+                                                              WHERE p.message_id = messages.id AND p.flag = $flagged)));
             """;
+        AddParameter(command, "$seen", (int)MessageFlagKind.Seen);
+        AddParameter(command, "$flagged", (int)MessageFlagKind.Flagged);
         AddParameter(command, "$folder_id", ToSqliteId(folderId));
         var uidParameter = command.Parameters.Add("$imap_uid", SqliteType.Integer);
         var isReadParameter = command.Parameters.Add("$is_read", SqliteType.Integer);
