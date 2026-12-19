@@ -2,6 +2,9 @@ namespace Badlook.Core.Mail;
 
 public interface IMailMessageRepository
 {
+    Task<bool> CompleteDownloadAsync(MailMessage message, IReadOnlyList<AttachmentData> attachments,
+        CancellationToken cancellationToken = default);
+
     Task<MailMessage?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
     Task<MailMessage?> GetByImapUidAsync(

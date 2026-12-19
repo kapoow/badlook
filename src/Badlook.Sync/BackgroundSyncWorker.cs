@@ -152,7 +152,7 @@ public sealed class BackgroundSyncWorker : IAsyncDisposable
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Console.WriteLine($"Sync error: {ex}");
+                Console.WriteLine($"Sync error: {ex.GetType().Name}");
                 error = ex;
             }
 

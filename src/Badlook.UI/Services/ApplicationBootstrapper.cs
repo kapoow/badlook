@@ -146,7 +146,7 @@ public sealed class ApplicationBootstrapper
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Could not remember that .env accounts were imported: {ex.Message}");
+            Console.WriteLine($"Could not remember that .env accounts were imported: {ex.GetType().Name}");
         }
 
         return settings;
@@ -178,7 +178,7 @@ public sealed class ApplicationBootstrapper
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or ArgumentException)
         {
-            Console.WriteLine($"Dev: could not read BADLOOK_DEV_TRUSTED_CERT ({path}): {ex.Message}");
+            Console.WriteLine($"Dev: could not read BADLOOK_DEV_TRUSTED_CERT ({path}): {ex.GetType().Name}");
             return ServerCertificatePolicy.Default;
         }
     }

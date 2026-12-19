@@ -74,6 +74,11 @@ public static class PublicWebClient
                 socket.Dispose();
                 lastError = ex;
             }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
 
         throw new HttpRequestException($"Could not connect to {host}.", lastError);

@@ -70,7 +70,7 @@ public partial class App : Application
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Shutdown did not finish: {ex.Message}");
+                    Console.WriteLine($"Shutdown did not finish: {ex.GetType().Name}");
                 }
 
                 if (!shutDown)

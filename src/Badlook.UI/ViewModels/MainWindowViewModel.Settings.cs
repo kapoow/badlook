@@ -66,7 +66,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to save settings: {ex}");
+            Console.WriteLine($"Failed to save settings: {ex.GetType().Name}");
             return false;
         }
     }

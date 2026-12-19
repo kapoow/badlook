@@ -42,7 +42,7 @@ public static class EnvironmentAccountReader
 
         if (!EmailAddress.TryCreate(accountEmail, null, out var emailAddress))
         {
-            Console.WriteLine($"Ignoring {prefix}EMAIL: '{accountEmail}' is not a valid email address");
+            Console.WriteLine($"Ignoring {prefix}EMAIL: invalid email address");
             return null;
         }
 

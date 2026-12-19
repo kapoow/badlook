@@ -268,7 +268,7 @@ public sealed class HtmlEditor : Decorator
         try
         {
             webView.InstanceConfiguration.EnvironmentOptions.UserDataFolder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Badlook", "EditorWebView");
+                Path.GetDirectoryName(AppDataPaths.DatabasePath)!, "EditorWebView");
             await webView.InitializeAsync();
             if (_webView != webView)
                 return;
@@ -278,7 +278,7 @@ public sealed class HtmlEditor : Decorator
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Could not start the editor, using plain text: {ex.Message}");
+            Console.WriteLine($"Could not start the editor, using plain text: {ex.GetType().Name}");
             if (_webView == webView)
             {
                 _webView = null;
@@ -447,7 +447,7 @@ public sealed class HtmlEditor : Decorator
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Editor script failed: {ex.Message}");
+            Console.WriteLine($"Editor script failed: {ex.GetType().Name}");
             return null;
         }
     }
@@ -498,7 +498,7 @@ public sealed class HtmlEditor : Decorator
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Could not give the editor keyboard focus: {ex.Message}");
+                    Console.WriteLine($"Could not give the editor keyboard focus: {ex.GetType().Name}");
                 }
             }
 
@@ -543,7 +543,7 @@ public sealed class HtmlEditor : Decorator
             {
                 foreach (var issue in diagnostics.Issues)
                 {
-                    Console.WriteLine($"Editor web view: {issue.Severity}: {issue.Message}");
+                    Console.WriteLine($"Editor web view: {issue.Severity}: details hidden");
                 }
 
                 return false;
@@ -553,7 +553,7 @@ public sealed class HtmlEditor : Decorator
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"No web view for the editor: {ex.Message}");
+            Console.WriteLine($"No web view for the editor: {ex.GetType().Name}");
             return false;
         }
     }

@@ -180,6 +180,12 @@ public partial class MainWindowViewModel : ViewModelBase
         set
         {
             var previousId = _selectedMessage?.Id;
+            // Revoke permission before bindings can send the next HTML to the renderer.
+            if (previousId != value?.Id && _remoteImagesShownFor != null)
+            {
+                _remoteImagesShownFor = null;
+                OnPropertyChanged(nameof(ShowRemoteImages));
+            }
             if (!SetProperty(ref _selectedMessage, value))
                 return;
 
@@ -299,7 +305,7 @@ public partial class MainWindowViewModel : ViewModelBase
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Reload after sync failed: {ex}");
+                Console.WriteLine($"Reload after sync failed: {ex.GetType().Name}");
             }
 
             if (result != null)
@@ -553,7 +559,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to load messages: {ex}");
+            Console.WriteLine($"Failed to load messages: {ex.GetType().Name}");
         }
     }
 
@@ -590,7 +596,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to mark message as {(isRead ? "read" : "unread")}: {ex.Message}");
+            Console.WriteLine($"Failed to mark message as {(isRead ? "read" : "unread")}: {ex.GetType().Name}");
 
             _isUpdatingReadState = true;
             try
@@ -657,7 +663,8 @@ public partial class MainWindowViewModel : ViewModelBase
             // A draft is listed by who it is going to, like in Proton Mail
             DraftRecipients: isDraft ? DraftRecipientText(EmailAddressList.Format(message.To)) : null,
             FolderId: message.FolderId,
-            MailingList: message.MailingList);
+            MailingList: message.MailingList,
+            CanDownload: message.Download == MessageDownload.Deferred);
     }
 
     private MessageListItemViewModel ToLocalDraftItem(Draft draft)

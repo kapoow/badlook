@@ -85,6 +85,34 @@ public sealed class MailAttachmentService
             : Task.CompletedTask;
     }
 
+    public async Task<MailMessage?> DownloadDeferredAsync(Guid id, CancellationToken token = default)
+    {
+        var message = await _messageRepository.GetByIdAsync(id, token);
+        if (message is not { Download: MessageDownload.Deferred })
+            return null;
+
+        var folder = await _folderRepository.GetByIdAsync(message.FolderId, token);
+        var state = await _folderRepository.GetSyncStateAsync(message.FolderId, token);
+        var account = await _accountRepository.GetByIdAsync(message.AccountId, token);
+        if (folder == null || state == null || account == null)
+            return null;
+
+        var credentials = await _credentialStore.GetAsync(account, token);
+        if (credentials == null)
+            return null;
+
+        await using var connection = await _connector.ConnectAsync(account, credentials, token);
+        var remote = await connection.FetchMessagesAsync(folder.FullName, [message.ImapUid], token, state.UidValidity)
+            .SingleOrDefaultAsync(token);
+        if (remote is not { Download: MessageDownload.Complete } || remote.Uid != message.ImapUid)
+            return null;
+
+        var local = RemoteMessageMapping.ToLocal(remote, message.AccountId, message.FolderId) with { Id = id };
+        if (!await _messageRepository.CompleteDownloadAsync(local, remote.Attachments ?? [], token))
+            return null;
+        return await _messageRepository.GetByIdAsync(id, token);
+    }
+
     private async Task FetchFromServerAsync(MailMessage message, CancellationToken cancellationToken)
     {
         var folder = await _folderRepository.GetByIdAsync(message.FolderId, cancellationToken);
@@ -96,7 +124,7 @@ public sealed class MailAttachmentService
                           ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
 
         await using var connection = await _connector.ConnectAsync(account, credentials, cancellationToken);
-        var fetched = await connection.FetchMessagesAsync(folder.FullName, [message.ImapUid], cancellationToken);
+        var fetched = await connection.FetchMessagesAsync(folder.FullName, [message.ImapUid], cancellationToken).ToListAsync(cancellationToken);
         if (fetched.Count == 0)
             throw new InvalidOperationException("The message is no longer on the server.");
 

@@ -27,7 +27,7 @@ public sealed class MailSyncService
 {
     private const int MaxMessagesPerFolder = 200; // Limit to avoid huge downloads
 
-    // Messages come with their attachments, so they are downloaded a few at a time
+    // Batch the IMAP summaries, then persist each body before requesting the next.
     private const int DownloadBatchSize = 10;
 
     // Header-only fetches are small; one round trip covers a typical folder
@@ -91,7 +91,7 @@ public sealed class MailSyncService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Console.WriteLine($"✗ Sync failed for {account.EmailAddress.Address}: {ex.Message}");
+                Console.WriteLine($"✗ Sync failed for the account: {ex.GetType().Name}");
                 failures.Add(new AccountSyncFailure(account, ex.Message));
             }
         }
@@ -189,14 +189,12 @@ public sealed class MailSyncService
         {
             try
             {
-                Console.WriteLine($"Syncing folder: {localFolder.Name} ({localFolder.FullName})");
                 await SyncFolderMessagesAsync(account, localFolder, connection, counters, cancellationToken);
-                Console.WriteLine($"✓ Synced folder: {localFolder.Name}");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Continue with next folder - don't let one bad folder kill the whole sync
-                Console.WriteLine($"✗ Failed to sync folder '{localFolder.Name}': {ex.Message}");
+                Console.WriteLine($"✗ Failed to sync folder: {ex.GetType().Name}");
             }
         }
     }
@@ -310,8 +308,7 @@ public sealed class MailSyncService
         var downloaded = 0;
         foreach (var batch in uidsToSync.Chunk(DownloadBatchSize))
         {
-            var remoteMessages = await connection.FetchMessagesAsync(localFolder.FullName, batch, cancellationToken);
-            foreach (var remoteMessage in remoteMessages)
+            await foreach (var remoteMessage in connection.FetchMessagesAsync(localFolder.FullName, batch, cancellationToken))
             {
                 var message = RemoteMessageMapping.ToLocal(remoteMessage, account.Id, localFolder.Id);
                 await _messageRepository.AddAsync(message, cancellationToken);
@@ -319,9 +316,8 @@ public sealed class MailSyncService
                 {
                     await _attachmentService.StoreAsync(message.Id, remoteMessage.Attachments, cancellationToken);
                 }
+                downloaded++;
             }
-
-            downloaded += remoteMessages.Count;
         }
 
         return downloaded;

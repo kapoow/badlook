@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Badlook.Mail\Badlook.Mail.csproj" />
     <ProjectReference Include="..\..\src\Badlook.Storage\Badlook.Storage.csproj" />
     <ProjectReference Include="..\..\src\Badlook.Sync\Badlook.Sync.csproj" />
   </ItemGroup>

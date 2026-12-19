@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using Badlook.Core.Mail;
 using CommunityToolkit.Mvvm.Input;
@@ -27,9 +29,8 @@ public sealed class AttachmentItemViewModel(Guid id, string fileName, string con
 
     public MaterialIconKind IconKind => AttachmentFiles.GetIcon(FileName, ContentType);
 
-    public string ToolTip => AttachmentFiles.IsProgram(FileName)
-        ? $"{FileName}: a program file, so it can only be saved"
-        : $"Open {FileName}";
+    public bool CanOpen => AttachmentFiles.CanOpen(FileName, ContentType);
+    public string ToolTip => CanOpen ? $"Open {FileName}" : $"Save {FileName} as...";
 }
 
 /// <summary>
@@ -62,19 +63,35 @@ public static class AttachmentFiles
     /// </summary>
     public const long LargeMessageBytes = 25L * 1024 * 1024;
 
-    // Files that run code when opened; these are only saved, never opened from Badlook
-    private static readonly HashSet<string> ProgramExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".exe", ".msi", ".msp", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl", ".dll", ".sys",
-        ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".reg", ".lnk", ".url",
-        ".jar", ".apk", ".app", ".sh", ".bash", ".zsh", ".csh", ".run", ".bin", ".appimage", ".desktop",
-        ".deb", ".rpm", ".py", ".pyw", ".pl", ".rb", ".php", ".iso", ".img",
-    };
+    internal static Task MarkDownloadedAsync(string path) =>
+        File.WriteAllTextAsync(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
 
-    public static bool IsProgram(string fileName)
+    public static bool CanOpen(string name, string contentType)
     {
-        return ProgramExtensions.Contains(Path.GetExtension(fileName));
+        if (name != SafeFileName(name) || name.Contains(':'))
+            return false;
+        var expected = Path.GetExtension(name).ToLowerInvariant() switch
+        {
+            ".pdf" => "application/pdf",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".txt" => "text/plain",
+            _ => null
+        };
+        return expected != null && expected.Equals(contentType, StringComparison.OrdinalIgnoreCase);
     }
+
+    public static bool MatchesContent(string name, ReadOnlySpan<byte> bytes) =>
+        Path.GetExtension(name).ToLowerInvariant() switch
+        {
+            ".pdf" => bytes.StartsWith("%PDF-"u8),
+            ".png" => bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
+            ".jpg" or ".jpeg" => bytes.StartsWith(new byte[] { 255, 216, 255 }),
+            ".gif" => bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8),
+            ".txt" => !bytes.Contains((byte)0),
+            _ => false
+        };
 
     public static string FormatSize(long bytes)
     {
@@ -120,7 +137,12 @@ public static class AttachmentFiles
             name = name.Replace(invalid, '_');
         }
 
-        name = name.Trim().TrimStart('.');
+        name = string.Concat(name.Where(c => !char.IsControl(c) &&
+            char.GetUnicodeCategory(c) != UnicodeCategory.Format)).Trim().Trim('.').Trim();
+        name = name.Replace(':', '_');
+        if (System.Text.RegularExpressions.Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(\.|$)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            name = "_" + name;
         return string.IsNullOrWhiteSpace(name) ? "attachment" : name;
     }
 }

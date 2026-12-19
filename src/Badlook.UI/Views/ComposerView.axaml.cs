@@ -212,7 +212,7 @@ public partial class ComposerView : UserControl
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to attach files: {ex}");
+            Console.WriteLine($"Failed to attach files: {ex.GetType().Name}");
             composer.Error = "Could not read the file. Try again or pick another one.";
         }
     }

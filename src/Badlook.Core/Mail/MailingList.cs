@@ -31,7 +31,7 @@ public sealed partial record MailingList(Uri? OneClickUrl, Uri? WebUrl, Uri? Mai
         {
             // Folded headers can leave whitespace inside the brackets (RFC 2369 lets senders break long addresses)
             var text = WhitespaceRegex().Replace(match.Groups[1].Value, "");
-            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri))
+            if (!RemoteContent.MayOpenLink(text) || !Uri.TryCreate(text, UriKind.Absolute, out var uri))
                 continue;
 
             if (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)

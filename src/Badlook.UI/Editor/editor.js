@@ -9,8 +9,35 @@
         }
     };
 
+    // Shared by restored drafts, quoted mail and HTML pasted into Squire.
+    const safeLink = value => {
+        if (!/^(https?:\/\/|mailto:)/i.test(value) || /[\x00-\x1f\x7f\\]/.test(value)) return false;
+        try {
+            const url = new URL(value);
+            return !url.username && !url.password;
+        } catch {
+            return false;
+        }
+    };
+    const sanitizeToDOMFragment = html => {
+        const fragment = DOMPurify.sanitize(html, {
+            RETURN_DOM_FRAGMENT: true,
+            ALLOWED_TAGS: ['div', 'p', 'br', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'strike',
+                'ol', 'ul', 'li', 'blockquote', 'a', 'pre', 'code', 'sub', 'sup', 'hr',
+                'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td'],
+            ALLOWED_ATTR: ['href', 'colspan', 'rowspan', 'dir'],
+            ALLOW_DATA_ATTR: false,
+            ALLOW_ARIA_ATTR: false,
+        });
+        for (const link of fragment.querySelectorAll('[href]')) {
+            if (link.localName !== 'a' || !safeLink(link.getAttribute('href'))) link.removeAttribute('href');
+        }
+        return document.importNode(fragment, true);
+    };
+
     const editor = new Squire(document.getElementById('editor'), {
         blockTag: 'DIV',
+        sanitizeToDOMFragment,
     });
 
     // Changes are reported a moment after typing pauses, and at once when the editor loses focus
@@ -95,6 +122,7 @@
             }
         },
         makeLink(url) {
+            if (!safeLink(url)) return;
             editor.makeLink(url);
             editor.focus();
 

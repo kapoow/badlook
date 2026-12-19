@@ -139,7 +139,7 @@ public sealed class AccountSetupService
             }
             catch (CredentialStoreUnavailableException ex)
             {
-                Console.WriteLine($"Could not move the password for {account.EmailAddress.Address} into the credential store: {ex.Message}");
+                Console.WriteLine($"Could not move the password for the account into the credential store: {ex.GetType().Name}");
                 complete = false;
             }
         }
@@ -156,7 +156,7 @@ public sealed class AccountSetupService
         catch (CredentialStoreUnavailableException ex)
         {
             // The account is gone either way; a leftover password only takes a little space in the keyring
-            Console.WriteLine($"Could not delete the stored password for {account.EmailAddress.Address}: {ex.Message}");
+            Console.WriteLine($"Could not delete the stored password for the account: {ex.GetType().Name}");
         }
     }
 

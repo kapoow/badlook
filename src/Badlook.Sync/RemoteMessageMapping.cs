@@ -32,6 +32,7 @@ internal static class RemoteMessageMapping
             remote.InReplyTo,
             remote.DraftId,
             remote.ListUnsubscribe,
-            remote.ListUnsubscribePost);
+            remote.ListUnsubscribePost,
+            remote.Download);
     }
 }

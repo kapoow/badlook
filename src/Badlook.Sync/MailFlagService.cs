@@ -76,10 +76,10 @@ public sealed class MailFlagService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Console.WriteLine($"Flag change for message {messageId} stays queued: {ex.Message}");
+            Console.WriteLine($"Flag change for message {messageId} stays queued: {ex.GetType().Name}");
             if (change != null)
             {
-                await TryRecordFailureAsync(change, ex.Message);
+                await TryRecordFailureAsync(change, ex.GetType().Name);
             }
 
             return false;
@@ -99,7 +99,7 @@ public sealed class MailFlagService
         if (changes.Count == 0)
             return 0;
 
-        Console.WriteLine($"Pushing {changes.Count} queued flag change(s) for {account.EmailAddress.Address}");
+        Console.WriteLine($"Pushing {changes.Count} queued flag change(s) for the account");
 
         var remaining = 0;
         foreach (var change in changes)
@@ -113,8 +113,8 @@ public sealed class MailFlagService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Console.WriteLine($"  Queued flag change for UID {change.ImapUid} failed: {ex.Message}");
-                if (!await DropIfExhaustedAsync(change, ex.Message, cancellationToken))
+                Console.WriteLine($"  Queued flag change for UID {change.ImapUid} failed: {ex.GetType().Name}");
+                if (!await DropIfExhaustedAsync(change, ex.GetType().Name, cancellationToken))
                 {
                     remaining++;
                 }
@@ -183,7 +183,7 @@ public sealed class MailFlagService
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Could not record flag change failure: {ex.Message}");
+            Console.WriteLine($"Could not record flag change failure: {ex.GetType().Name}");
         }
     }
 }

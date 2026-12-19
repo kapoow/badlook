@@ -117,7 +117,8 @@ public sealed record MessageListItemViewModel(
     bool IsLocalDraft = false,
     string? DraftRecipients = null,
     Guid FolderId = default,
-    MailingList? MailingList = null)
+    MailingList? MailingList = null,
+    bool CanDownload = false)
 {
     /// <summary>The body would load remote images if allowed (worked out once per item).</summary>
     public bool HasRemoteImages { get; } = RemoteContent.HasRemoteImages(BodyHtml);

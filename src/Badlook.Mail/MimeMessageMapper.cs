@@ -19,8 +19,16 @@ internal static class MimeMessageMapper
     private static string HeaderValue(HeaderList headers, string name) =>
         headers[name] is { } value ? Regex.Replace(value, @"\r?\n[ \t]*", " ").Trim() : string.Empty;
 
-    public static RemoteMailMessage ToRemoteMessage(uint uid, MimeMessage mimeMessage, bool isRead, bool isFlagged)
+    public static RemoteMailMessage ToRemoteMessage(uint uid, MimeMessage mimeMessage, bool isRead, bool isFlagged,
+        CancellationToken token = default)
     {
+        if (mimeMessage.BodyParts.Take(501).Count() > 500)
+            throw new InvalidDataException("Too many MIME parts.");
+        var text = mimeMessage.TextBody;
+        var html = mimeMessage.HtmlBody;
+        // Never allow replying to or forwarding a silently truncated body.
+        if (html?.Length > 2_000_000 || text?.Length > 2_000_000)
+            throw new InvalidDataException("Message body too large to display.");
         var from = mimeMessage.From.Mailboxes.FirstOrDefault();
         var fromAddress = from != null
             ? new EmailAddress(from.Address, from.Name)
@@ -35,9 +43,9 @@ internal static class MimeMessageMapper
             isRead,
             isFlagged,
             mimeMessage.Attachments.Any(),
-            ExtractPreviewText(mimeMessage),
-            mimeMessage.TextBody,
-            mimeMessage.HtmlBody,
+            ExtractPreviewText(text, html),
+            text,
+            html,
             ToEmailAddresses(mimeMessage.To),
             ToEmailAddresses(mimeMessage.Cc),
             ToEmailAddresses(mimeMessage.ReplyTo),
@@ -45,35 +53,40 @@ internal static class MimeMessageMapper
             ToEmailAddresses(mimeMessage.Bcc),
             mimeMessage.InReplyTo,
             Guid.TryParse(mimeMessage.Headers[Draft.ServerHeader], out var draftId) ? draftId : null,
-            ExtractAttachments(mimeMessage),
+            ExtractAttachments(mimeMessage, token),
             HeaderValue(mimeMessage.Headers, ListHeaderNames[0]),
             HeaderValue(mimeMessage.Headers, ListHeaderNames[1]));
     }
 
-    private static List<AttachmentData> ExtractAttachments(MimeMessage mimeMessage)
+    internal static List<AttachmentData> ExtractAttachments(MimeMessage mimeMessage, CancellationToken token,
+        int remaining = 40 * 1024 * 1024)
     {
         var attachments = new List<AttachmentData>();
         foreach (var entity in mimeMessage.Attachments)
         {
-            using var stream = new MemoryStream();
+            token.ThrowIfCancellationRequested();
+            if (attachments.Count >= 100)
+                throw new InvalidDataException("Too many attachments.");
+            using var stream = new LimitedBuffer(remaining);
             string fileName;
 
             switch (entity)
             {
                 case MessagePart { Message: { } attached } messagePart:
                     // A forwarded email: kept whole, so it opens in a mail program
-                    attached.WriteTo(stream);
+                    attached.WriteTo(stream, token);
                     fileName = messagePart.ContentDisposition?.FileName
                                ?? $"{(string.IsNullOrWhiteSpace(attached.Subject) ? "message" : attached.Subject)}.eml";
                     break;
                 case MimePart { Content: { } content } part:
-                    content.DecodeTo(stream);
+                    content.DecodeTo(stream, token);
                     fileName = part.FileName ?? "attachment";
                     break;
                 default:
                     continue;
             }
 
+            remaining -= (int)stream.Length;
             attachments.Add(new AttachmentData(Guid.NewGuid(), fileName, entity.ContentType.MimeType, stream.ToArray()));
         }
 
@@ -148,17 +161,44 @@ internal static class MimeMessageMapper
         return new MailboxAddress(address.DisplayName, address.Address);
     }
 
-    private static string ExtractPreviewText(MimeMessage message)
+    private sealed class LimitedBuffer(int limit) : MemoryStream
+    {
+        private void Check(int count)
+        {
+            if (count > limit - Position)
+                throw new InvalidDataException("Attachment limit exceeded.");
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Check(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Check(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            Check(1);
+            base.WriteByte(value);
+        }
+    }
+
+    private static string ExtractPreviewText(string? text, string? html)
     {
         string rawText;
 
-        if (!string.IsNullOrWhiteSpace(message.TextBody))
+        if (!string.IsNullOrWhiteSpace(text))
         {
-            rawText = message.TextBody;
+            rawText = text;
         }
-        else if (!string.IsNullOrWhiteSpace(message.HtmlBody))
+        else if (!string.IsNullOrWhiteSpace(html))
         {
-            rawText = Regex.Replace(message.HtmlBody, "<.*?>", string.Empty);
+            rawText = Regex.Replace(html[..Math.Min(html.Length, 8192)], "<[^>]*>", string.Empty, RegexOptions.NonBacktracking);
             rawText = WebUtility.HtmlDecode(rawText);
         }
         else

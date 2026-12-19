@@ -24,6 +24,7 @@ public static class SqliteMigrations
         new(10, "Mailing list headers", MailingListHeadersSql),
         new(11, "Store message dates in UTC", MessageDatesUtcSql),
         new(12, "Index cached mail for search", MailSearchSql),
+        new(13, "Deferred message downloads", "ALTER TABLE messages ADD COLUMN download_state INTEGER NOT NULL DEFAULT 0;"),
     ];
 
     public static int LatestVersion => All[^1].Version;

@@ -658,6 +658,10 @@
                                 </DockPanel>
                             </Border>
 
+                            <Button Content="Download message (up to 50 MiB)"
+                                    IsVisible="{Binding SelectedMessage.CanDownload}"
+                                    Command="{Binding DownloadMessageCommand}"/>
+
                             <views:MailHtmlView Html="{Binding SelectedMessage.BodyHtml}"
                                                  AllowRemoteImages="{Binding ShowRemoteImages}"
                                                  ImageService="{Binding RemoteImages}"

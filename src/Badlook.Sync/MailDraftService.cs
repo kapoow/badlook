@@ -89,7 +89,7 @@ public sealed class MailDraftService
     public async Task<Draft?> OpenFromMessageAsync(Guid messageId, CancellationToken cancellationToken = default)
     {
         var message = await _messageRepository.GetByIdAsync(messageId, cancellationToken);
-        if (message == null)
+        if (message == null || message.Download != MessageDownload.Complete)
             return null;
 
         if (message.DraftId is { } draftId && await _draftRepository.GetAsync(draftId, cancellationToken) is { } local)
@@ -182,7 +182,7 @@ public sealed class MailDraftService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Console.WriteLine($"Draft {id} stays pending: {ex.Message}");
+            Console.WriteLine($"Draft {id} stays pending: {ex.GetType().Name}");
             return false;
         }
         finally
@@ -223,7 +223,7 @@ public sealed class MailDraftService
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    Console.WriteLine($"  Draft {draft.Id} stays pending: {ex.Message}");
+                    Console.WriteLine($"  Draft {draft.Id} stays pending: {ex.GetType().Name}");
                     remaining++;
                 }
             }
@@ -294,7 +294,7 @@ public sealed class MailDraftService
 
         await UpdateLocalCopyAsync(account, folder, connection, result, cancellationToken);
         await _draftRepository.MarkUploadedAsync(draft.Id, draft.Revision, folder.Id, cancellationToken);
-        Console.WriteLine($"Saved draft '{draft.Subject}' to {folder.FullName} of {account.EmailAddress.Address}");
+        Console.WriteLine("Saved draft to the folder of the account");
 
         // A closed draft lives on in the Drafts folder once the server has all of it
         var current = await _draftRepository.GetAsync(draft.Id, cancellationToken);
@@ -340,8 +340,7 @@ public sealed class MailDraftService
         if (result.Uid is not { } uid)
             return;
 
-        var fetched = await connection.FetchMessagesAsync(folder.FullName, [uid], cancellationToken);
-        foreach (var remote in fetched)
+        await foreach (var remote in connection.FetchMessagesAsync(folder.FullName, [uid], cancellationToken))
         {
             var message = RemoteMessageMapping.ToLocal(remote, account.Id, folder.Id);
             await _messageRepository.UpsertAsync(message, cancellationToken);
@@ -386,7 +385,7 @@ public sealed class MailDraftService
             var credentials = await service._credentialStore.GetAsync(account, cancellationToken);
             if (credentials == null)
             {
-                Console.WriteLine($"Drafts for {account.EmailAddress.Address} stay local: no credentials configured");
+                Console.WriteLine("Drafts for the account stay local: no credentials configured");
                 return null;
             }
 

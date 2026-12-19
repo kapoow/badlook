@@ -349,6 +349,41 @@ public sealed class MailSyncServiceTests
         Assert.Empty(await _database.Messages.GetUidsWithoutListHeadersAsync(inboxId));
     }
 
+    [Fact]
+    public async Task DeferredBody_SyncContinuesAndManualLoadPreservesLocalFlags()
+    {
+        await InitializeAsync();
+        _server.Inbox.Add(1);
+        _server.Inbox.Add(2);
+        _server.Deferred.Add(2);
+        var file = new AttachmentData(Guid.NewGuid(), "report.txt", "text/plain", [1, 2]);
+        _server.InboxAttachments[2] = [file];
+        await SyncAsync();
+        await SyncAsync();
+
+        Assert.Single(_server.FetchedUidBatches);
+        var inbox = await ListInboxAsync();
+        Assert.Equal("Body 1", inbox[1].BodyText);
+        var deferred = inbox[2];
+        Assert.Equal(MessageDownload.Deferred, deferred.Download);
+        // A duplicate attachment key fails the second insert. Both the body and first insert must roll back.
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
+            _database.Messages.CompleteDownloadAsync(deferred with { BodyText = "partial" }, [file, file]));
+        Assert.Empty(await _database.Attachments.ListByMessageAsync(deferred.Id));
+        Assert.Null((await ListInboxAsync())[2].BodyText);
+        await _database.Messages.UpsertAsync(deferred with { IsFlagged = true });
+        var service = new MailAttachmentService(_database.Accounts, _database.Folders, _database.Messages,
+            _database.Attachments, _server, new FakeCredentialStore());
+        var loaded = await service.DownloadDeferredAsync(deferred.Id);
+        Assert.NotNull(loaded);
+        Assert.True(loaded.IsFlagged);
+        Assert.Equal(file.Content, await _database.Attachments.GetContentAsync(file.Id));
+        Assert.Equal("Body 2", loaded.BodyText);
+        Assert.Equal(MessageDownload.Complete, loaded.Download);
+        Assert.False(await _database.Messages.CompleteDownloadAsync(loaded, []));
+        Assert.Null(await service.DownloadDeferredAsync(loaded.Id));
+    }
+
     private async Task InitializeAsync()
     {
         var directory = Path.Combine(Path.GetTempPath(), "badlook-sync-tests");

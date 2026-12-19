@@ -125,7 +125,7 @@ internal static class LinuxWebKit
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"WebKit call failed: {ex.Message}");
+                Console.WriteLine($"WebKit call failed: {ex.GetType().Name}");
             }
         }
     }

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -45,7 +46,10 @@ public partial class MainWindow : Window
     {
         if (DataContext is MainWindowViewModel viewModel && (sender as Control)?.DataContext is AttachmentItemViewModel attachment)
         {
-            await viewModel.OpenAttachmentAsync(attachment);
+            if (attachment.CanOpen)
+                await viewModel.OpenAttachmentAsync(attachment);
+            else
+                AttachmentSave_Click(sender, e);
         }
     }
 
@@ -66,13 +70,26 @@ public partial class MainWindow : Window
                 return;
 
             var content = await viewModel.GetAttachmentContentAsync(attachment);
-            await using var stream = await file.OpenWriteAsync();
-            stream.SetLength(0);
-            await stream.WriteAsync(content);
+            await using (var stream = await file.OpenWriteAsync())
+            {
+                stream.SetLength(0);
+                await stream.WriteAsync(content);
+            }
+            if (OperatingSystem.IsWindows() && file.TryGetLocalPath() is { } path)
+            {
+                try
+                {
+                    await AttachmentFiles.MarkDownloadedAsync(path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    viewModel.ReportStatus("Saved, but Windows could not mark this file as downloaded.");
+                }
+            }
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to save attachment: {ex}");
+            Console.WriteLine($"Failed to save attachment: {ex.GetType().Name}");
             viewModel.ReportStatus($"Could not save {attachment.FileName}");
         }
     }

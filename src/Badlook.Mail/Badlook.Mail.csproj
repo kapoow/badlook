@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Badlook.Sync.Tests" />
     <ProjectReference Include="..\Badlook.Core\Badlook.Core.csproj" />
   </ItemGroup>
 

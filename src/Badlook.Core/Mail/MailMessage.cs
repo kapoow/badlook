@@ -1,5 +1,7 @@
 namespace Badlook.Core.Mail;
 
+public enum MessageDownload { Complete, Deferred, Unavailable }
+
 /// <summary>
 /// A locally stored message. The recipient and threading fields are null when unknown
 /// (messages cached before they were stored) or absent.
@@ -32,7 +34,8 @@ public sealed record MailMessage(
     string? InReplyTo = null,
     Guid? DraftId = null,
     string? ListUnsubscribe = null,
-    string? ListUnsubscribePost = null
+    string? ListUnsubscribePost = null,
+    MessageDownload Download = MessageDownload.Complete
 )
 {
     public MailingList? MailingList => MailingList.Parse(ListUnsubscribe, ListUnsubscribePost);

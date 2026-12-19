@@ -35,12 +35,14 @@ public interface IMailServerConnection : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Downloads the given messages. Messages that fail to download are skipped.
+    /// Streams one message at a time. A manual download must specify the expected UIDVALIDITY
+    /// and exactly one UID. Oversized messages return a metadata-only record.
     /// </summary>
-    Task<IReadOnlyList<RemoteMailMessage>> FetchMessagesAsync(
+    IAsyncEnumerable<RemoteMailMessage> FetchMessagesAsync(
         string folderFullName,
         IReadOnlyCollection<uint> uids,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        uint? manualDownloadUidValidity = null);
 
     /// <summary>
     /// Fetches only the mailing-list headers of the given messages (for messages cached before they were stored).

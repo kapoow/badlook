@@ -23,7 +23,8 @@ public sealed class RemoteImageService : IDisposable
     /// The image's bytes, or null when it is not an allowed address, fails to load, is too large, or is
     /// obviously not an image (a web page where an image should be).
     /// </summary>
-    public async Task<byte[]?> FetchAsync(string source, CancellationToken cancellationToken = default)
+    public async Task<byte[]?> FetchAsync(string source, CancellationToken cancellationToken = default,
+        ImageDownloadBudget? budget = null)
     {
         if (!RemoteContent.MayLoadRemoteImage(source))
             return null;
@@ -31,10 +32,12 @@ public sealed class RemoteImageService : IDisposable
         await _concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
             using var request = new HttpRequestMessage(HttpMethod.Get, source);
             request.Headers.Accept.ParseAdd("image/*");
             using var response = await _client
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
                 .ConfigureAwait(false);
 
             if (!response.IsSuccessStatusCode)
@@ -48,12 +51,12 @@ public sealed class RemoteImageService : IDisposable
             if (response.Content.Headers.ContentLength > MaxImageBytes)
                 return null;
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            return await ReadLimitedAsync(stream, cancellationToken).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+            return await ReadLimitedAsync(stream, deadline.Token, budget).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            Console.WriteLine($"Remote image not loaded ({new Uri(source).Host}): {ex.Message}");
+            Console.WriteLine($"Remote image not loaded ({ex.GetType().Name}).");
             return null;
         }
         finally
@@ -63,14 +66,14 @@ public sealed class RemoteImageService : IDisposable
     }
 
     // A missing or false Content-Length must not let a server stream without end
-    private static async Task<byte[]?> ReadLimitedAsync(Stream stream, CancellationToken cancellationToken)
+    private static async Task<byte[]?> ReadLimitedAsync(Stream stream, CancellationToken cancellationToken, ImageDownloadBudget? budget)
     {
         using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         int read;
         while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
         {
-            if (buffer.Length + read > MaxImageBytes)
+            if (buffer.Length + read > MaxImageBytes || budget?.TryConsume(read) == false)
                 return null;
 
             buffer.Write(chunk, 0, read);
@@ -84,4 +87,12 @@ public sealed class RemoteImageService : IDisposable
         _client.Dispose();
         _concurrency.Dispose();
     }
+}
+
+/// <summary>One allowance shared by concurrent image requests for the same message.</summary>
+public sealed class ImageDownloadBudget
+{
+    private long _remaining = 24 * 1024 * 1024;
+
+    internal bool TryConsume(int bytes) => Interlocked.Add(ref _remaining, -bytes) >= 0;
 }

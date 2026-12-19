@@ -52,6 +52,8 @@ internal sealed class FakeMailServer : IMailServerConnector
 
     public List<MailFolderSyncState?> RequestedCheckpoints { get; } = [];
 
+    public HashSet<uint> Deferred { get; } = [];
+
     public List<IReadOnlyCollection<uint>> FetchedUidBatches { get; } = [];
 
     /// <summary>Inbox messages' List-Unsubscribe and List-Unsubscribe-Post headers; others have none.</summary>
@@ -195,17 +197,19 @@ internal sealed class FakeMailServer : IMailServerConnector
                 useChangedSince));
         }
 
-        public Task<IReadOnlyList<RemoteMailMessage>> FetchMessagesAsync(
+        public async IAsyncEnumerable<RemoteMailMessage> FetchMessagesAsync(
             string folderFullName,
             IReadOnlyCollection<uint> uids,
-            CancellationToken cancellationToken = default)
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default,
+            uint? manualDownloadUidValidity = null)
         {
             if (folderFullName == FakeDraftsFolder.FullName)
             {
-                return Task.FromResult<IReadOnlyList<RemoteMailMessage>>(uids
+                foreach (var draft in uids
                     .Where(server.Drafts.Messages.ContainsKey)
-                    .Select(uid => ToRemoteDraft(server.Drafts.Messages[uid]))
-                    .ToList());
+                    .Select(uid => ToRemoteDraft(server.Drafts.Messages[uid])))
+                    yield return draft;
+                yield break;
             }
 
             server.FetchedUidBatches.Add(uids);
@@ -228,7 +232,11 @@ internal sealed class FakeMailServer : IMailServerConnector
                     ListUnsubscribePost: server.ListHeadersOf(message.Uid).ListUnsubscribePost))
                 .ToList();
 
-            return Task.FromResult<IReadOnlyList<RemoteMailMessage>>(messages);
+            await Task.CompletedTask;
+            foreach (var item in messages)
+                yield return manualDownloadUidValidity == null && server.Deferred.Contains(item.Uid)
+                    ? item with { BodyText = null, HasAttachments = false, Attachments = null, Download = MessageDownload.Deferred }
+                    : item;
         }
 
         public Task<IReadOnlyList<MailingListHeaders>> FetchListHeadersAsync(

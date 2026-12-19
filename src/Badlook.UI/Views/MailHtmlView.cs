@@ -36,17 +36,36 @@ public class MailHtmlView : HtmlLabel
 
     // The same image often appears several times (spacers, icons); one download each, for this message only
     private readonly Dictionary<string, Task<byte[]?>> _downloads = new(StringComparer.Ordinal);
+    private const int MaxImages = 32;
+    private ImageDownloadBudget _downloadBudget = new();
+    private int _imageCount;
+    private long _remainingPixels;
+    private long _remainingBytes;
     private CancellationTokenSource _downloadsCancellation = new();
 
     public MailHtmlView()
     {
         ImageLoad += (_, e) =>
         {
-            if (RemoteContent.MayLoadImage(e.Event.Src))
-                return;
-
-            // Finish the image as "no image" without the renderer ever resolving its source
+            // All images, including inline data, share the same render budget.
             e.Event.Handled = true;
+            if (++_imageCount > MaxImages)
+            {
+                e.Event.Callback();
+                return;
+            }
+            if (RemoteContent.MayLoadImage(e.Event.Src))
+            {
+                Bitmap? bitmap = null;
+                try
+                {
+                    var src = e.Event.Src;
+                    bitmap = DecodeImage(Convert.FromBase64String(src[(src.IndexOf(',') + 1)..]));
+                }
+                catch (FormatException) { }
+                e.Event.Callback(bitmap ?? EmptyImage());
+                return;
+            }
             if (AllowRemoteImages && ImageService is { } service && RemoteContent.MayLoadRemoteImage(e.Event.Src))
             {
                 _ = LoadRemoteImageAsync(service, e.Event, _downloadsCancellation.Token);
@@ -100,14 +119,13 @@ public class MailHtmlView : HtmlLabel
         {
             if (!_downloads.TryGetValue(image.Src, out var download))
             {
-                download = service.FetchAsync(image.Src, cancellationToken);
+                download = service.FetchAsync(image.Src, cancellationToken, _downloadBudget);
                 _downloads[image.Src] = download;
             }
 
             if (await download is { } bytes && !cancellationToken.IsCancellationRequested)
             {
-                using var stream = new MemoryStream(bytes);
-                bitmap = new Bitmap(stream);
+                bitmap = DecodeImage(bytes);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -126,6 +144,30 @@ public class MailHtmlView : HtmlLabel
         await Dispatcher.UIThread.InvokeAsync(() => image.Callback(bitmap ?? EmptyImage()));
     }
 
+    internal static bool FitsImageBudget(int width, int height, long remaining) =>
+        width is > 0 and <= 8192 && height is > 0 and <= 8192 &&
+        (long)width * height <= Math.Min(8_000_000, remaining);
+
+    private Bitmap? DecodeImage(byte[] bytes)
+    {
+        if (bytes.Length > _remainingBytes)
+            return null;
+        _remainingBytes -= bytes.Length;
+        try
+        {
+            using var codec = SkiaSharp.SKCodec.Create(new MemoryStream(bytes));
+            if (codec == null || !FitsImageBudget(codec.Info.Width, codec.Info.Height, _remainingPixels))
+                return null;
+            _remainingPixels -= (long)codec.Info.Width * codec.Info.Height;
+            using var stream = new MemoryStream(bytes);
+            return new Bitmap(stream);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
     private static WriteableBitmap EmptyImage() =>
         new(new PixelSize(1, 1), new Vector(96, 96), Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul);
 
@@ -135,6 +177,7 @@ public class MailHtmlView : HtmlLabel
         _downloadsCancellation.Dispose();
         _downloadsCancellation = new CancellationTokenSource();
         _downloads.Clear();
+        _downloadBudget = new ImageDownloadBudget();
 
         ApplyTheme();
     }
@@ -159,6 +202,9 @@ public class MailHtmlView : HtmlLabel
     // Keep the per-message download cache when only the palette changes.
     private void ApplyTheme()
     {
+        _imageCount = 0;
+        _remainingBytes = 24 * 1024 * 1024;
+        _remainingPixels = 16_000_000;
         if (Html is not { } html)
         {
             Text = null;

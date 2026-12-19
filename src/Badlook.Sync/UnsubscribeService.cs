@@ -30,7 +30,9 @@ public sealed class UnsubscribeService : IDisposable
         {
             // The body is exactly what RFC 8058 specifies, and nothing identifies the reader beyond the address itself
             using var content = new FormUrlEncodedContent([new KeyValuePair<string, string>("List-Unsubscribe", "One-Click")]);
-            using var response = await _client.PostAsync(url, content, cancellationToken).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken).ConfigureAwait(false);
 
             return response.IsSuccessStatusCode
                 ? new UnsubscribeResult(true)
@@ -40,7 +42,7 @@ public sealed class UnsubscribeService : IDisposable
         {
             return new UnsubscribeResult(false, ex is TaskCanceledException
                 ? "The list's server didn't answer in time."
-                : ex.Message);
+                : "Could not contact the list server.");
         }
     }
 

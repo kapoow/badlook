@@ -53,7 +53,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
 
         if (imapFolder.Attributes.HasFlag(FolderAttributes.NoSelect))
         {
-            Console.WriteLine($"  Skipping {folderFullName} - folder cannot be selected");
+            Console.WriteLine("  Skipping folder - folder cannot be selected");
             return null;
         }
 
@@ -64,7 +64,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"  Cannot open folder: {ex.Message}");
+            Console.WriteLine($"  Cannot open folder: {ex.GetType().Name}");
             return null;
         }
 
@@ -114,57 +114,108 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         }
     }
 
-    public async Task<IReadOnlyList<RemoteMailMessage>> FetchMessagesAsync(
+    public async IAsyncEnumerable<RemoteMailMessage> FetchMessagesAsync(
         string folderFullName,
         IReadOnlyCollection<uint> uids,
-        CancellationToken cancellationToken = default)
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default,
+        uint? manualDownloadUidValidity = null)
     {
-        var messages = new List<RemoteMailMessage>();
         if (uids.Count == 0)
-            return messages;
+            yield break;
 
-        var imapFolder = await GetFolderAsync(folderFullName, cancellationToken);
-        await imapFolder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
-
+        var folder = await GetFolderAsync(folderFullName, cancellationToken);
+        await folder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
         try
         {
-            var uniqueIds = uids.Select(uid => new UniqueId(uid)).ToList();
+            if (manualDownloadUidValidity is { } expected && (folder.UidValidity != expected || uids.Count != 1))
+                throw new InvalidOperationException("The folder changed. Sync again.");
 
-            // Fetch summaries (with flags) for all UIDs at once
-            var summaries = await imapFolder.FetchAsync(
-                uniqueIds,
-                MessageSummaryItems.Flags | MessageSummaryItems.UniqueId,
-                cancellationToken);
-            var summaryDict = summaries.ToDictionary(s => s.UniqueId.Id, s => s);
-
-            foreach (var uid in uniqueIds)
+            var ids = uids.Select(uid => new UniqueId(uid)).ToList();
+            var summaries = (await folder.FetchAsync(ids, MessageSummaryItems.Flags | MessageSummaryItems.UniqueId |
+                MessageSummaryItems.Size | MessageSummaryItems.Envelope, cancellationToken))
+                .ToDictionary(s => s.UniqueId);
+            foreach (var id in ids)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!summaries.TryGetValue(id, out var summary))
+                    continue;
+
+                RemoteMailMessage message;
                 try
                 {
-                    var mimeMessage = await imapFolder.GetMessageAsync(uid, cancellationToken);
-
-                    var isRead = false;
-                    var isFlagged = false;
-                    if (summaryDict.TryGetValue(uid.Id, out var summary))
-                    {
-                        isRead = summary.Flags?.HasFlag(MessageFlags.Seen) ?? false;
-                        isFlagged = summary.Flags?.HasFlag(MessageFlags.Flagged) ?? false;
-                    }
-
-                    messages.Add(MimeMessageMapper.ToRemoteMessage(uid.Id, mimeMessage, isRead, isFlagged));
+                    message = await DownloadAsync(summary, manualDownloadUidValidity.HasValue,
+                        count => folder.GetStreamAsync(id, 0, count, cancellationToken, new TransferLimit(count)),
+                        cancellationToken);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
                 {
-                    Console.WriteLine($"  Failed to download message UID {uid.Id}: {ex.Message}");
+                    Console.WriteLine($"Message download failed ({ex.GetType().Name}).");
+                    continue;
                 }
+                yield return message;
             }
         }
         finally
         {
-            await imapFolder.CloseAsync(false, cancellationToken);
+            await folder.CloseAsync(false, cancellationToken);
+        }
+    }
+
+    private sealed class TransferLimit(int limit) : ITransferProgress
+    {
+        public void Report(long transferred, long totalSize) => Report(transferred);
+
+        public void Report(long transferred)
+        {
+            if (transferred > limit)
+                throw new InvalidDataException("Message exceeded the requested range.");
+        }
+    }
+
+    private static readonly MimeKit.ParserOptions ParserOptions = new() { MaxMimeDepth = 32, MaxAddressGroupDepth = 8 };
+
+    internal const int AutomaticLimit = 25 * 1024 * 1024;
+    internal const int ManualLimit = 50 * 1024 * 1024;
+
+    internal static async Task<RemoteMailMessage> DownloadAsync(IMessageSummary summary, bool manual,
+        Func<int, Task<Stream>> fetch, CancellationToken token)
+    {
+        var limit = manual ? ManualLimit : AutomaticLimit;
+        var uid = summary.UniqueId.Id;
+        var seen = summary.Flags?.HasFlag(MessageFlags.Seen) == true;
+        var flagged = summary.Flags?.HasFlag(MessageFlags.Flagged) == true;
+        if (summary.Size <= limit || (manual && summary.Size == null))
+        {
+            try
+            {
+                // Request one extra byte so a truncated MIME message is never treated as complete.
+                using var stream = await fetch(limit + 1);
+                if (stream.Length <= limit && (summary.Size == null || stream.Length == summary.Size))
+                {
+                    using var mime = await MimeKit.MimeMessage.LoadAsync(ParserOptions, stream, persistent: true, cancellationToken: token);
+                    return MimeMessageMapper.ToRemoteMessage(uid, mime, seen, flagged, token);
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or InvalidDataException or ArgumentException)
+            {
+                return Placeholder("This message could not be decoded within the safety limits.", false);
+            }
         }
 
-        return messages;
+        return summary.Size > ManualLimit || manual
+            ? Placeholder("Message unavailable. Check the original on the mail server.", false)
+            : Placeholder("Message not downloaded automatically.", true);
+
+        RemoteMailMessage Placeholder(string notice, bool deferred)
+        {
+            var envelope = summary.Envelope;
+            var sender = envelope?.From.Mailboxes.FirstOrDefault();
+            EmailAddress.TryCreate(sender?.Address, sender?.Name, out var from);
+            return new RemoteMailMessage(uid, envelope?.MessageId ?? Guid.NewGuid().ToString(),
+                envelope?.Subject ?? "(No subject)", from ?? new EmailAddress("unknown@unknown.com", "Unknown"),
+                envelope?.Date ?? DateTimeOffset.UnixEpoch, seen, flagged, false, notice, notice, null,
+                ListUnsubscribe: "", ListUnsubscribePost: "", Download: deferred ? MessageDownload.Deferred : MessageDownload.Unavailable);
+        }
     }
 
     public async Task<IReadOnlyList<MailingListHeaders>> FetchListHeadersAsync(
@@ -457,7 +508,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"IMAP disconnect failed: {ex.Message}");
+            Console.WriteLine($"IMAP disconnect failed: {ex.GetType().Name}");
         }
         finally
         {

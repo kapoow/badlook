@@ -56,6 +56,13 @@ public sealed class SqliteMailAttachmentRepository : SqliteRepositoryBase, IMail
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction();
 
+        await ReplaceAsync(connection, transaction, messageId, attachments, cancellationToken);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task ReplaceAsync(SqliteConnection connection, SqliteTransaction transaction,
+        Guid messageId, IReadOnlyList<AttachmentData> attachments, CancellationToken cancellationToken)
+    {
         await using (var delete = connection.CreateCommand())
         {
             delete.Transaction = transaction;
@@ -82,7 +89,5 @@ public sealed class SqliteMailAttachmentRepository : SqliteRepositoryBase, IMail
             insert.Parameters.Add("$content", SqliteType.Blob).Value = attachment.Content;
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 }

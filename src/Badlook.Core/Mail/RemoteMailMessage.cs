@@ -29,5 +29,6 @@ public sealed record RemoteMailMessage(
     Guid? DraftId = null,
     IReadOnlyList<AttachmentData>? Attachments = null,
     string? ListUnsubscribe = null,
-    string? ListUnsubscribePost = null
+    string? ListUnsubscribePost = null,
+    MessageDownload Download = MessageDownload.Complete
 );

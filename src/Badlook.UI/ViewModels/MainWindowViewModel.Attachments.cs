@@ -76,12 +76,39 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to load attachments: {ex.Message}");
+            Console.WriteLine($"Failed to load attachments: {ex.GetType().Name}");
             if (version == _attachmentLoadVersion)
             {
                 AttachmentStatus = "Attachments can't be loaded while offline.";
             }
         }
+    }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private async Task DownloadMessageAsync()
+    {
+        if (SelectedMessage is not { CanDownload: true } item || _attachmentService is not { } service)
+            return;
+
+        StatusText = "Downloading message...";
+        try
+        {
+            var loaded = await Task.Run(() => service.DownloadDeferredAsync(item.Id));
+            if (loaded != null)
+            {
+                ReplaceMessage(item.Id, current => ToMessageListItem(loaded, current.ShowAccount, current.IsDraft)
+                    with { Location = current.Location, IsRead = current.IsRead, IsFlagged = current.IsFlagged });
+                if (SelectedMessage?.Id == item.Id)
+                    UpdateReaderNotices();
+                StatusText = "Message downloaded.";
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Message download failed ({ex.GetType().Name}).");
+        }
+        StatusText = "Unable to download this message. Check the original on the mail server.";
     }
 
     public async Task<byte[]> GetAttachmentContentAsync(AttachmentItemViewModel attachment)
@@ -99,9 +126,9 @@ public partial class MainWindowViewModel
     /// </summary>
     public async Task OpenAttachmentAsync(AttachmentItemViewModel attachment)
     {
-        if (AttachmentFiles.IsProgram(attachment.FileName))
+        if (!attachment.CanOpen)
         {
-            StatusText = $"{attachment.FileName} is a program file. Save it first if you trust it.";
+            StatusText = "Use Save As for this type of attachment.";
             return;
         }
 
@@ -109,17 +136,33 @@ public partial class MainWindowViewModel
         {
             var content = await GetAttachmentContentAsync(attachment);
 
-            // A folder of its own, so files with the same name don't overwrite each other
-            var directory = Path.Combine(Path.GetTempPath(), "badlook-attachments", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directory);
-            var path = Path.Combine(directory, AttachmentFiles.SafeFileName(attachment.FileName));
+            if (!AttachmentFiles.MatchesContent(attachment.FileName, content))
+            {
+                StatusText = "Unexpected file contents. Use Save As if you trust the sender.";
+                return;
+            }
+
+            var directory = Directory.CreateTempSubdirectory("badlook-");
+            var path = Path.Combine(directory.FullName, "attachment" + Path.GetExtension(attachment.FileName));
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                try
+                {
+                    File.Delete(path);
+                    directory.Delete();
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            };
             await File.WriteAllBytesAsync(path, content);
+            if (OperatingSystem.IsWindows())
+                await AttachmentFiles.MarkDownloadedAsync(path);
 
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to open attachment: {ex}");
+            Console.WriteLine($"Failed to open attachment: {ex.GetType().Name}");
             StatusText = $"Could not open {attachment.FileName}. Try saving it instead.";
         }
     }

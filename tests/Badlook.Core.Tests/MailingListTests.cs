@@ -5,6 +5,10 @@ namespace Badlook.Core.Tests;
 public sealed class MailingListTests
 {
     [Fact]
+    public void Parse_RejectsWebLinksContainingCredentials() =>
+        Assert.Null(MailingList.Parse("<https://person@example.com/unsubscribe>", "List-Unsubscribe=One-Click"));
+
+    [Fact]
     public void Parse_OneClick_NeedsHttpsAndThePostHeader()
     {
         var list = MailingList.Parse(

@@ -118,10 +118,10 @@ public sealed class MailMoveService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Console.WriteLine($"Move of message {messageId} stays queued: {ex.Message}");
+            Console.WriteLine($"Move of message {messageId} stays queued: {ex.GetType().Name}");
             if (move != null)
             {
-                await TryRecordFailureAsync(move, ex.Message);
+                await TryRecordFailureAsync(move, ex.GetType().Name);
             }
 
             return false;
@@ -145,8 +145,8 @@ public sealed class MailMoveService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Console.WriteLine($"  Queued move of UID {move.ImapUid} failed: {ex.Message}");
-                if (await TryRecordFailureAsync(move, ex.Message))
+                Console.WriteLine($"  Queued move of UID {move.ImapUid} failed: {ex.GetType().Name}");
+                if (await TryRecordFailureAsync(move, ex.GetType().Name))
                 {
                     remaining++;
                 }
@@ -205,7 +205,7 @@ public sealed class MailMoveService
             return null;
 
         var created = await connection.CreateFolderAsync(ArchiveFolderName, role, cancellationToken);
-        Console.WriteLine($"Created {created.FullName} for {account.EmailAddress.Address}");
+        Console.WriteLine("Created folder for the account");
 
         // Stored like a synced folder; it is an Archive by what the server says or by its name
         var folders = (await _folderRepository.ListByAccountAsync(account.Id, cancellationToken)).ToList();
@@ -232,7 +232,7 @@ public sealed class MailMoveService
         {
             if (move.Attempts + 1 >= MaxAttempts)
             {
-                Console.WriteLine($"Giving up on moving message {move.MessageId}: {error}");
+                Console.WriteLine($"Giving up on moving message {move.MessageId}: request failed");
                 await _pendingMoves.DeleteAsync(move.MessageId);
                 return false;
             }
@@ -242,7 +242,7 @@ public sealed class MailMoveService
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to record move failure: {ex.Message}");
+            Console.WriteLine($"Failed to record move failure: {ex.GetType().Name}");
             return true;
         }
     }

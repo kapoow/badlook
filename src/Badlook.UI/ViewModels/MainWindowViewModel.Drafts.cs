@@ -100,7 +100,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to save draft: {ex}");
+            Console.WriteLine($"Failed to save draft: {ex.GetType().Name}");
             composer.SaveStatus = "Could not save draft";
             return false;
         }
@@ -231,7 +231,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to restore drafts: {ex}");
+            Console.WriteLine($"Failed to restore drafts: {ex.GetType().Name}");
         }
     }
 
@@ -286,7 +286,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Draft update failed: {ex}");
+            Console.WriteLine($"Draft update failed: {ex.GetType().Name}");
         }
         finally
         {

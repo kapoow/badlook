@@ -108,6 +108,33 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // Never resurrect a moved/deleted message or overwrite locally queued flag changes.
+    public async Task<bool> CompleteDownloadAsync(MailMessage message, IReadOnlyList<AttachmentData> attachments,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var transaction = connection.BeginTransaction();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            UPDATE messages SET download_state = 0, message_id = $message_id,
+                has_attachments = $has_attachments, preview_text = $preview_text,
+                body_text = $body_text, body_html = $body_html, to_addresses = $to_addresses,
+                cc_addresses = $cc_addresses, reply_to_addresses = $reply_to_addresses,
+                references_header = $references_header, bcc_addresses = $bcc_addresses,
+                in_reply_to = $in_reply_to, draft_id = $draft_id,
+                list_unsubscribe = $list_unsubscribe, list_unsubscribe_post = $list_unsubscribe_post,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = $id AND folder_id = $folder_id AND imap_uid = $imap_uid AND download_state = 1;
+            """;
+        AddMessageParameters(command, message);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            return false;
+        await SqliteMailAttachmentRepository.ReplaceAsync(connection, transaction, message.Id, attachments, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
     public async Task UpsertAsync(MailMessage message, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -440,6 +467,7 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
         AddParameter(command, "$draft_id", message.DraftId is { } draftId ? ToSqliteId(draftId) : null);
         AddParameter(command, "$list_unsubscribe", message.ListUnsubscribe);
         AddParameter(command, "$list_unsubscribe_post", message.ListUnsubscribePost);
+        AddParameter(command, "$download_state", (int)message.Download);
     }
 
     private static string? SerializeAddresses(IReadOnlyList<EmailAddress>? addresses)
@@ -522,7 +550,8 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             ReadNullableString(reader, "in_reply_to"),
             ReadNullableString(reader, "draft_id") is { } draftId ? Guid.Parse(draftId) : null,
             ReadNullableString(reader, "list_unsubscribe"),
-            ReadNullableString(reader, "list_unsubscribe_post"));
+            ReadNullableString(reader, "list_unsubscribe_post"),
+            (MessageDownload)reader.GetInt32(reader.GetOrdinal("download_state")));
     }
 
     private static void ValidatePage(int limit, int offset)
@@ -564,7 +593,8 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             messages.in_reply_to,
             messages.draft_id,
             messages.list_unsubscribe,
-            messages.list_unsubscribe_post
+            messages.list_unsubscribe_post,
+            messages.download_state
         FROM messages
         """;
 
@@ -594,7 +624,8 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             in_reply_to,
             draft_id,
             list_unsubscribe,
-            list_unsubscribe_post
+            list_unsubscribe_post,
+            download_state
         )
         VALUES (
             $id,
@@ -621,7 +652,8 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             $in_reply_to,
             $draft_id,
             $list_unsubscribe,
-            $list_unsubscribe_post
+            $list_unsubscribe_post,
+            $download_state
         );
         """;
 
@@ -651,7 +683,8 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             in_reply_to,
             draft_id,
             list_unsubscribe,
-            list_unsubscribe_post
+            list_unsubscribe_post,
+            download_state
         )
         VALUES (
             $id,
@@ -678,7 +711,8 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             $in_reply_to,
             $draft_id,
             $list_unsubscribe,
-            $list_unsubscribe_post
+            $list_unsubscribe_post,
+            $download_state
         )
         ON CONFLICT(account_id, folder_id, imap_uid) DO UPDATE SET
             id = excluded.id,
@@ -702,6 +736,7 @@ public sealed partial class SqliteMailMessageRepository : SqliteRepositoryBase, 
             in_reply_to = excluded.in_reply_to,
             draft_id = excluded.draft_id,
             list_unsubscribe = COALESCE(excluded.list_unsubscribe, messages.list_unsubscribe),
+            download_state = excluded.download_state,
             list_unsubscribe_post = COALESCE(excluded.list_unsubscribe_post, messages.list_unsubscribe_post),
             updated_at = CURRENT_TIMESTAMP;
         """;

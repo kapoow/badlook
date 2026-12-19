@@ -52,7 +52,7 @@ public sealed class JsonAppSettingsStore : IAppSettingsStore
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             // A broken file must not stop the app from starting; the next save replaces it
-            Console.WriteLine($"Could not read settings from {SettingsPath}, using defaults: {ex.Message}");
+            Console.WriteLine($"Could not read settings from disk, using defaults: {ex.GetType().Name}");
             return new AppSettings();
         }
         finally

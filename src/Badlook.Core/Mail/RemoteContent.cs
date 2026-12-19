@@ -30,7 +30,11 @@ public static partial class RemoteContent
     /// so it never accepts anything the renderer would treat as a path or URL instead.
     /// </summary>
     public static bool MayLoadImage(string? source) =>
-        source != null && source.StartsWith("data:image/", StringComparison.Ordinal);
+        source is { Length: <= 2_000_000 } &&
+        (source.StartsWith("data:image/png;base64,", StringComparison.Ordinal)
+         || source.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal)
+         || source.StartsWith("data:image/gif;base64,", StringComparison.Ordinal)
+         || source.StartsWith("data:image/webp;base64,", StringComparison.Ordinal));
 
     /// <summary>
     /// A remote image the reader may choose to load: an absolute http(s) address without a login in it.
@@ -96,8 +100,9 @@ public static partial class RemoteContent
 
     /// <summary>Web and mail links. Never file paths, network shares, scripts or other schemes.</summary>
     public static bool MayOpenLink(string? link) =>
-        Uri.TryCreate(link, UriKind.Absolute, out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeMailto);
+        link is { Length: <= 8192 } && !link.Any(char.IsControl) && !link.Contains('\\')
+        && (MayLoadRemoteImage(link) || (link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeMailto));
 
     /// <summary>
     /// HTML ready for the reader. First cleaned against an allowlist (HtmlSanitizer): unknown tags and attributes,

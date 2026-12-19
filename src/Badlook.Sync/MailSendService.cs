@@ -46,7 +46,7 @@ public sealed class MailSendService
                           ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
 
         var rawMessage = await _sender.SendAsync(account, credentials, message, cancellationToken);
-        Console.WriteLine($"Sent message '{message.Subject}' from {account.EmailAddress.Address}");
+        Console.WriteLine("Sent message from the account");
 
         // TODO: Servers like Gmail save sent mail themselves; this needs a per-account
         // setting once such accounts are supported, or the Sent folder gets duplicates.
@@ -65,7 +65,7 @@ public sealed class MailSendService
             var sentFolder = await _folderRepository.GetByRoleAsync(account.Id, MailFolderRole.Sent, cancellationToken);
             if (sentFolder == null)
             {
-                Console.WriteLine($"No Sent folder known for {account.EmailAddress.Address}; not saving a copy");
+                Console.WriteLine("No Sent folder known for the account; not saving a copy");
                 return false;
             }
 
@@ -75,7 +75,7 @@ public sealed class MailSendService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Console.WriteLine($"Failed to save sent message to Sent folder: {ex.Message}");
+            Console.WriteLine($"Failed to save sent message to Sent folder: {ex.GetType().Name}");
             return false;
         }
     }

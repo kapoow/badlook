@@ -109,7 +109,7 @@ public partial class MainWindowViewModel
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Failed to load attachments to forward: {ex.Message}");
+                Console.WriteLine($"Failed to load attachments to forward: {ex.GetType().Name}");
                 StatusText = "Forwarding without the attachments: they can't be loaded while offline";
             }
         }
@@ -380,7 +380,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Send error: {ex}");
+            Console.WriteLine($"Send error: {ex.GetType().Name}");
             draft.IsSending = false;
             draft.Error = $"Sending failed: {ex.Message}";
             StatusText = "Sending failed";
@@ -403,7 +403,13 @@ public partial class MainWindowViewModel
             return null;
 
         var messageRepository = _messageRepository;
-        return await Task.Run(() => messageRepository.GetByIdAsync(selected.Id));
+        var message = await Task.Run(() => messageRepository.GetByIdAsync(selected.Id));
+        if (message != null && message.Download != MessageDownload.Complete)
+        {
+            StatusText = "Download the original message before replying or forwarding.";
+            return null;
+        }
+        return message;
     }
 
     private MailAccount? FindAccount(Guid accountId)
