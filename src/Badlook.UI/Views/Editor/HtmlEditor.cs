@@ -305,8 +305,9 @@ public sealed class HtmlEditor : Decorator
         IsRichTextChanged?.Invoke(this, EventArgs.Empty);
         try
         {
-            webView.InstanceConfiguration.EnvironmentOptions.UserDataFolder = Path.Combine(
-                Path.GetDirectoryName(AppDataPaths.DatabasePath)!, "EditorWebView");
+            var editorProfile = Path.Combine(Path.GetDirectoryName(AppDataPaths.DatabasePath)!, "EditorWebView");
+            Badlook.Storage.ProfileDirectory.EnsureExists(editorProfile);
+            webView.InstanceConfiguration.EnvironmentOptions.UserDataFolder = editorProfile;
             await webView.InitializeAsync();
             if (_webView != webView)
                 return;

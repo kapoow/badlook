@@ -15,6 +15,7 @@
     <Project Path="tests/Badlook.UI.Tests/Badlook.UI.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/Badlook.Profile/Badlook.Profile.csproj" />
     <Project Path="tools/Badlook.Screenshots/Badlook.Screenshots.csproj" />
   </Folder>
 </Solution>

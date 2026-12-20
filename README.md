@@ -40,6 +40,31 @@ passwords in Windows Credential Manager or your Linux keyring. OAuth is not yet 
 
 Press **?** in the inbox for keyboard shortcuts.
 
+## Back up and recover a profile
+
+Mail, attachments, drafts and settings are unencrypted on disk. Use a separate
+OS login, screen lock and encrypted storage. Check permissions on existing profile
+directories and backups, including roaming settings on Windows. Set a retention
+period and remove expired copies. Removing an account does not erase backups.
+
+Close Badlook and run these commands from the repository root. Choose new directory
+names under an existing private directory on encrypted storage.
+
+```sh
+dotnet run --project tools/Badlook.Profile -- --default /private/backup
+dotnet run --project tools/Badlook.Profile -- /private/backup /private/recovery
+```
+
+`--default` reads the standard OS locations. For a test profile, pass its directory
+instead. The tool ignores `.env` and `BADLOOK_DATA_DIR`. It checks the SQLite copy
+using the matching schema version and copies settings if present. Passwords, open
+attachment copies and browser data are excluded. Both commands work offline.
+
+Keep the original and backup intact. Disconnect the network before opening the
+recovery copy with `BADLOOK_DATA_DIR` set to its full path. Review drafts, uncertain
+sends and pending moves or deletions before reconnecting or entering credentials.
+Sync can replay queued changes. Use only backups you trust.
+
 ## License
 
 Badlook is licensed under the [GNU General Public License, version 3 only](LICENSE)

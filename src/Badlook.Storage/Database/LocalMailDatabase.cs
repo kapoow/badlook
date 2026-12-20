@@ -50,12 +50,7 @@ public sealed class LocalMailDatabase
     {
         var directory = Path.GetDirectoryName(DatabasePath);
         if (!string.IsNullOrWhiteSpace(directory))
-        {
-            if (OperatingSystem.IsWindows())
-                Directory.CreateDirectory(directory);
-            else
-                Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+            ProfileDirectory.EnsureExists(directory);
 
         // SQLite derives WAL and shared-memory permissions from the database file.
         // Set the creation mode even when the caller supplied an existing directory.

@@ -70,19 +70,11 @@ public sealed class JsonAppSettingsStore : IAppSettingsStore
         {
             var directory = Path.GetDirectoryName(SettingsPath);
             if (!string.IsNullOrWhiteSpace(directory))
-            {
-                if (OperatingSystem.IsWindows())
-                    Directory.CreateDirectory(directory);
-                else
-                    Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            }
+                ProfileDirectory.EnsureExists(directory);
 
             // Write next to the real file and swap it in, so a crash never leaves half a file
             var tempPath = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            var stream = new FileStream(tempPath, options);
+            var stream = ProfileDirectory.CreateFile(tempPath);
             try
             {
                 await using (stream)

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Badlook.Storage;
 
 namespace Badlook.UI.Services;
 
@@ -13,10 +14,7 @@ internal static class OpenedAttachments
     public static async Task<string> WriteAsync(string databasePath, string extension, byte[] content)
     {
         var root = DirectoryFor(databasePath);
-        if (OperatingSystem.IsWindows())
-            Directory.CreateDirectory(root);
-        else
-            Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ProfileDirectory.EnsureExists(root);
         if (IsLink(root)) throw new IOException();
 
         var path = Path.Combine(root, $"attachment-{Guid.NewGuid():N}{extension.ToLowerInvariant()}");

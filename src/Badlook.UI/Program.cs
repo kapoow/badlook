@@ -1,6 +1,7 @@
 ﻿using Avalonia;
 using System;
 using System.IO;
+using Badlook.Storage;
 using Badlook.UI.Services;
 using Badlook.UI.Views.Editor;
 
@@ -35,10 +36,7 @@ sealed class Program
 #endif
         if (AppDataPaths.DataDirectory is { } dataDirectory)
         {
-            if (OperatingSystem.IsWindows())
-                Directory.CreateDirectory(dataDirectory);
-            else
-                Directory.CreateDirectory(dataDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ProfileDirectory.EnsureExists(dataDirectory);
             Console.WriteLine("Dev: using a custom data directory");
         }
     }
