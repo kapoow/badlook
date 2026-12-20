@@ -27,6 +27,19 @@ public partial class AccountWindow : Window
         }
     }
 
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (DataContext is AccountEditorViewModel { CanCancel: false })
+            e.Cancel = true;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        (DataContext as AccountEditorViewModel)?.Cancel();
+        base.OnClosed(e);
+    }
+
     private async void SaveButton_Click(object? sender, RoutedEventArgs e)
     {
         if (DataContext is AccountEditorViewModel editor && await editor.SaveAsync())

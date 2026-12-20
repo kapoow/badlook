@@ -140,6 +140,49 @@ public sealed class SendStateTests
         Assert.Null(await db.Drafts.GetAsync(draft.DraftId));
     }
 
+    [Fact]
+    public async Task FailedRead_NeverSubmitsStaleText()
+    {
+        var (_, owner) = await OpenAsync();
+        var draft = AddComposer(owner, "Plans");
+        draft.FlushEditor = () => throw new IOException();
+        await owner.SendDraftAsync(draft);
+        Assert.Empty(_sender.Sent);
+        Assert.Same(draft, Assert.Single(owner.Composers));
+        Assert.True(draft.HasError);
+    }
+
+    [Fact]
+    public async Task Restore_WhenOneDraftFails_OthersRemainReachableAndFolderOffersRetry()
+    {
+        var (db, _) = await OpenAsync();
+        var folder = new MailFolder(Guid.NewGuid(), Account.Id, "Drafts", "Drafts", MailFolderRole.Drafts);
+        await db.Folders.AddAsync(folder);
+        for (int i = 0; i < 6; i++)
+            await db.Drafts.SaveContentAsync(new DraftContent(Guid.NewGuid(), Account.Id, "", "", "", $"Draft {i}", "Text", null, [], null));
+
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER fail_one BEFORE UPDATE OF is_open ON drafts WHEN NEW.subject = 'Draft 2'
+            BEGIN SELECT RAISE(ABORT, 'Simulated restore failure'); END;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        var (_, owner) = await OpenAsync();
+        owner.SetComposerArea(900, 600);
+        Assert.True(owner.HasDraftOverflow);
+        Assert.Equal(5, owner.MinimizedDrafts.Count);
+        Assert.Contains(owner.MinimizedDrafts, draft => draft.Subject == "Draft 5");
+        await owner.OnAccountsChangedAsync();
+        Assert.Equal("Draft 2", Assert.Single(owner.Messages).Subject);
+        command.CommandText = "DROP TRIGGER fail_one";
+        await command.ExecuteNonQueryAsync();
+        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)owner.EditDraftCommand).ExecuteAsync(null);
+        Assert.Contains(owner.Composers, d => d.Subject == "Draft 2" && d.IsOpenInStrip);
+    }
+
     private async Task<(LocalMailDatabase, MainWindowViewModel)> OpenAsync()
     {
         var db = new LocalMailDatabase(_path);

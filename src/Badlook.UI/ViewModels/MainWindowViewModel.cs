@@ -32,6 +32,9 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool _isSyncing;
     private bool _isReloading;
     private int _messageLoadVersion;
+    private int _reloadVersion;
+    private bool _restoringSelection;
+    private string? _listError;
 
     private IMailMessageRepository? _messageRepository;
     private IMailFolderRepository? _folderRepository;
@@ -208,7 +211,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 UpdateMoveTargets();
             }
 
-            if (value != null && !value.IsRead && !_isUpdatingReadState)
+            if (value != null && !value.IsRead && !_isUpdatingReadState && !_restoringSelection)
             {
                 SetMessageReadState(value, true);
             }
@@ -435,8 +438,8 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
-        IsLoading = false;
         await RestoreOpenDraftsAsync();
+        IsLoading = false;
 
         if (_syncWorker != null)
         {
@@ -455,28 +458,33 @@ public partial class MainWindowViewModel : ViewModelBase
         if (_accountRepository == null || _folderRepository == null || _messageRepository == null)
             return;
 
-        var selectedKey = _selectedFolder?.Key;
-        var selectedMessageId = _selectedMessage?.Id;
+        var reload = ++_reloadVersion;
 
         var accounts = await Task.Run(() => _accountRepository.ListAsync());
-        _accounts = accounts;
         var conflicts = new List<SyncConflict>();
         foreach (var account in accounts)
             conflicts.AddRange(await _messageRepository.ListConflictsAsync(account.Id));
-        SetConflicts(conflicts);
-        OnPropertyChanged(nameof(ShowWelcome));
-        _accountBrushes = accounts
+        var brushes = accounts
             .Select((account, index) => (account.Id, Brush: (IBrush)Brush.Parse(AccountColors[index % AccountColors.Length])))
             .ToDictionary(pair => pair.Id, pair => pair.Brush);
 
+        var sidebar = await Task.Run(() => BuildSidebarAsync(accounts, brushes));
+        if (reload != _reloadVersion)
+            return;
+
+        // Snapshot navigation only after the asynchronous reads. A later click takes precedence.
+        var selectedKey = SelectedFolder?.Key;
+        var selectedMessageId = SelectedMessage?.Id;
+        _accounts = accounts;
+        _accountBrushes = brushes;
+        SetConflicts(conflicts);
+        OnPropertyChanged(nameof(ShowWelcome));
         AccountName = accounts.Count switch
         {
             0 => "Badlook",
             1 => accounts[0].DisplayName,
             var count => $"{count} accounts",
         };
-
-        var sidebar = await Task.Run(() => BuildSidebarAsync(accounts));
 
         _isReloading = true;
         try
@@ -500,15 +508,17 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         else if (SelectedFolder != null)
         {
-            await LoadMessagesAsync(SelectedFolder, selectedMessageId);
+            await LoadMessagesAsync(SelectedFolder, selectedMessageId, refresh: SelectedFolder.Key == selectedKey);
         }
         else
         {
+            ++_messageLoadVersion;
+            SelectedMessage = null;
             Messages.Clear();
         }
     }
 
-    private async Task<List<FolderItemViewModel>> BuildSidebarAsync(IReadOnlyList<MailAccount> accounts)
+    private async Task<List<FolderItemViewModel>> BuildSidebarAsync(IReadOnlyList<MailAccount> accounts, IReadOnlyDictionary<Guid, IBrush> brushes)
     {
         var items = new List<FolderItemViewModel>();
         var accountItems = new List<FolderItemViewModel>();
@@ -523,7 +533,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 string.Empty,
                 MailFolderRole.Unknown,
                 SidebarItemKind.AccountHeader,
-                _accountBrushes[account.Id]));
+                brushes[account.Id]));
 
             var folders = await _folderRepository!.ListByAccountAsync(account.Id);
             foreach (var folder in folders.OrderBy(f => f.EffectiveRole == MailFolderRole.Unknown).ThenBy(f => f.EffectiveRole).ThenBy(f => f.Name))
@@ -591,13 +601,27 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    private async Task LoadMessagesAsync(FolderItemViewModel folder, Guid? selectMessageId)
+    private void RestoreSelection(MessageListItemViewModel? item)
+    {
+        _restoringSelection = true;
+        try { SelectedMessage = item; }
+        finally { _restoringSelection = false; }
+    }
+
+    private async Task LoadMessagesAsync(FolderItemViewModel folder, Guid? selectMessageId, bool refresh = false)
     {
         if (_messageRepository == null)
             return;
 
         // Folder clicks can overlap; only the latest load is applied
         var loadVersion = ++_messageLoadVersion;
+        _listError = null;
+        OnPropertyChanged(nameof(EmptyListText));
+        if (!refresh)
+        {
+            SelectedMessage = null;
+            Messages.Clear();
+        }
         var messageRepository = _messageRepository;
         var showAccount = folder.Kind == SidebarItemKind.UnifiedInbox;
         var isDrafts = folder is { Kind: SidebarItemKind.Folder, Role: MailFolderRole.Drafts };
@@ -610,18 +634,28 @@ public partial class MainWindowViewModel : ViewModelBase
                 : messageRepository.ListByFolderAsync(folder.AccountId, folder.Id, MessagePageSize));
 
             IReadOnlyList<Draft> localDrafts = isDrafts && draftService != null
-                ? await Task.Run(() => draftService.ListLocalOnlyAsync(folder.AccountId))
+                ? await ListDraftsWithoutComposerAsync(draftService, folder.AccountId)
                 : [];
 
             if (loadVersion != _messageLoadVersion)
                 return;
 
+            if (refresh) selectMessageId = SelectedMessage?.Id;
             var items = messages.Select(message => ToMessageListItem(message, showAccount, isDrafts));
             ReplaceAll(Messages, isDrafts ? MergeLocalDrafts(items, localDrafts, ToLocalDraftItem) : items);
-            SelectedMessage = Messages.FirstOrDefault(m => m.Id == selectMessageId) ?? Messages.FirstOrDefault();
+            var restored = Messages.FirstOrDefault(m => m.Id == selectMessageId);
+            if (restored != null || refresh)
+                RestoreSelection(restored ?? Messages.FirstOrDefault());
+            else
+                SelectedMessage = Messages.FirstOrDefault();
         }
         catch (Exception ex)
         {
+            if (loadVersion != _messageLoadVersion) return;
+            SelectedMessage = null;
+            Messages.Clear();
+            _listError = "Could not load messages. Try opening the folder again.";
+            OnPropertyChanged(nameof(EmptyListText));
             Console.WriteLine($"Failed to load messages: {ex.GetType().Name}");
         }
     }

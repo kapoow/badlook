@@ -202,9 +202,28 @@ public sealed class ComposerViewModel : ViewModelBase
     /// Set by the view whose editor is showing the draft: brings <see cref="BodyHtml"/> up to date
     /// with the last moment of typing.
     /// </summary>
-    public Func<Task>? FlushEditor { get; set; }
+    public Func<Task<bool>>? FlushEditor { get; set; }
 
-    public Task FlushEditorAsync() => FlushEditor?.Invoke() ?? Task.CompletedTask;
+    public async Task<bool> FlushEditorAsync()
+    {
+        const string failure = "Could not read the latest text. Keep this draft open and try again.";
+        var read = FlushEditor;
+        if (read == null) return true;
+        try
+        {
+            if (await read() && read == FlushEditor)
+            {
+                if (Error == failure) Error = null;
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Editor read failed: {ex.GetType().Name}");
+        }
+        Error = failure;
+        return false;
+    }
 
     /// <summary>
     /// The body editor is a native view that Avalonia content can't be drawn over, so it is only
@@ -289,7 +308,9 @@ public sealed class ComposerViewModel : ViewModelBase
     /// <summary>
     /// Shown along the bottom of the window (an expanded draft is shown centred instead).
     /// </summary>
-    public bool IsInStrip => !IsExpanded;
+    public bool IsInStrip => !IsExpanded && (!IsMinimized || !_owner.HasDraftOverflow);
+
+    internal void UpdateStripVisibility() => OnPropertyChanged(nameof(IsInStrip));
 
     public bool IsOpenInStrip => !IsExpanded && !IsMinimized;
 

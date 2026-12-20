@@ -42,6 +42,8 @@ public sealed class HtmlEditor : Decorator
     internal static bool IsEditorPage(Uri? uri) =>
         uri is { IsAbsoluteUri: true, IsFile: true } && uri.AbsoluteUri == EditorPage.AbsoluteUri;
     private bool _ready;
+    private int _session;
+    private int _sequence;
     private bool _focusWhenReady;
     private bool _hasNativeFocus;
     internal bool HasNativeFocus => _hasNativeFocus;
@@ -146,12 +148,41 @@ public sealed class HtmlEditor : Decorator
     /// <summary>
     /// Brings <see cref="Html"/> up to date with the page, including the last moment of typing.
     /// </summary>
-    public async Task FlushAsync()
+    public async Task<bool> FlushAsync()
     {
-        if (DecodeString(await RunAsync("badlook.flush()")) is { } html)
+        // Plain text is bound directly. A page that hasn't loaded content can't have edits.
+        if (!_ready || _shown == null)
+            return true;
+
+        var page = _webView;
+        var owner = DataContext;
+        var result = DecodeString(await RunAsync("badlook.read()"));
+        if (page != _webView || owner != DataContext || result == null)
+            return false;
+        try
         {
-            OnPageChanged(html);
+            using var document = JsonDocument.Parse(result);
+            return ApplySnapshot(document.RootElement);
         }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private bool ApplySnapshot(JsonElement snapshot)
+    {
+        if (snapshot.ValueKind != JsonValueKind.Object || Html != _shown ||
+            !snapshot.TryGetProperty("session", out var session) || session.ValueKind != JsonValueKind.Number ||
+            !session.TryGetInt32(out var id) || id != _session ||
+            !snapshot.TryGetProperty("sequence", out var sequence) || sequence.ValueKind != JsonValueKind.Number ||
+            !sequence.TryGetInt32(out var number) || number <= _sequence ||
+            !snapshot.TryGetProperty("html", out var body) || body.ValueKind != JsonValueKind.String)
+            return false;
+
+        _sequence = number;
+        OnPageChanged(body.GetString()!);
+        return true;
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -342,7 +373,7 @@ public sealed class HtmlEditor : Decorator
 
                 break;
             case "changed":
-                if (Text("html") is { } html) OnPageChanged(html);
+                ApplySnapshot(message);
                 break;
             case "format":
                 FormatChanged?.Invoke(this, new EditorFormat(
@@ -387,7 +418,8 @@ public sealed class HtmlEditor : Decorator
         else if (_ready)
         {
             _shown = Html;
-            _ = RunAsync($"badlook.setHtml({JsonSerializer.Serialize(Html)})");
+            _sequence = 0;
+            _ = RunAsync($"badlook.setHtml({JsonSerializer.Serialize(Html)}, {++_session})");
         }
     }
 

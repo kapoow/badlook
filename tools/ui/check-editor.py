@@ -52,9 +52,12 @@ with (tempfile.TemporaryDirectory(prefix="badlook-editor-", ignore_cleanup_error
             if (!body.textContent.includes('Pasted') || body.querySelector('img,form,input,[href^="file:"]'))
                 throw Error('paste failed');
             document.execCommand('insertText', false, 'typed');
+            const snapshot = JSON.parse(badlook.read());
+            if (!snapshot.html.includes('typed') || snapshot.sequence < 1) throw Error('missing snapshot');
             const pending = badlook.flush();
             if (!pending.includes('typed')) throw Error('missing pending text');
-            badlook.setHtml(pending);
+            badlook.setHtml(pending, 17);
+            if (JSON.parse(badlook.read()).session !== 17) throw Error('wrong session');
             if (!body.textContent.includes('typed')) throw Error('restore failed');
             document.title = 'Badlook editor passed';
         }, 100);

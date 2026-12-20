@@ -118,7 +118,7 @@ public partial class MainWindowViewModel
         if (composer.IsSending)
             return;
 
-        await composer.FlushEditorAsync();
+        if (!await composer.FlushEditorAsync()) return;
         if (!composer.HasContent)
         {
             RemoveComposer(composer);
@@ -236,19 +236,28 @@ public partial class MainWindowViewModel
         // One that can't be read stays open in the store and is tried again next time
         foreach (var draft in drafts)
         {
-            OpenedDraft? opened = null;
             try
             {
-                opened = await Task.Run(() => service.ReopenAsync(draft.Id));
+                var opened = await Task.Run(() => service.ReopenAsync(draft.Id));
+                if (opened != null)
+                    await OpenStoredDraftAsync(opened.Draft, opened.Attachments, minimized: true);
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Failed to restore a draft: {ex.GetType().Name}");
+                StatusText = "Could not restore a draft. Try opening it from Drafts.";
             }
-
-            if (opened != null)
-                await OpenStoredDraftAsync(opened.Draft, opened.Attachments, minimized: true);
         }
+    }
+
+    private async Task<IReadOnlyList<Draft>> ListDraftsWithoutComposerAsync(MailDraftService service, Guid accountId)
+    {
+        var closed = await Task.Run(() => service.ListLocalOnlyAsync(accountId));
+        // A failed restore still has an open row. Keep it reachable for a retry without restarting.
+        var open = await Task.Run(() => service.ListOpenAsync());
+        var visible = Composers.Select(c => c.DraftId).ToHashSet();
+        return closed.Concat(open.Where(d => d.AccountId == accountId))
+            .Where(d => !visible.Contains(d.Id)).DistinctBy(d => d.Id).ToList();
     }
 
     private async Task OpenStoredDraftAsync(Draft draft, IReadOnlyList<AttachmentData> attachments, bool minimized)
@@ -281,7 +290,11 @@ public partial class MainWindowViewModel
         foreach (var composer in Composers.ToList())
         {
             // The editor reports typing with a delay; get the last of it before deciding what to save
-            await composer.FlushEditorAsync();
+            if (!await composer.FlushEditorAsync())
+            {
+                StatusText = "Could not read a draft. Check the editor before closing Badlook.";
+                return false;
+            }
             if (composer.IsSending)
             {
                 StatusText = "Wait for sending to finish before closing Badlook.";
@@ -334,7 +347,7 @@ public partial class MainWindowViewModel
     {
         if (SelectedFolder is { Kind: SidebarItemKind.Folder, Role: MailFolderRole.Drafts } folder && folder.AccountId == accountId)
         {
-            await LoadMessagesAsync(folder, SelectedMessage?.Id);
+            await LoadMessagesAsync(folder, SelectedMessage?.Id, refresh: true);
         }
     }
 

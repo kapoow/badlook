@@ -43,11 +43,14 @@
     // Changes are reported a moment after typing pauses, and at once when the editor loses focus
     let changeTimer = 0;
     let changed = false;
+    let session = 0;
+    let sequence = 0;
+    const snapshot = () => ({ session, sequence: ++sequence, html: editor.getHTML() });
     const reportChange = () => {
         clearTimeout(changeTimer);
         if (changed) {
             changed = false;
-            post('changed', { html: editor.getHTML() });
+            post('changed', snapshot());
         }
     };
     editor.addEventListener('input', () => {
@@ -144,10 +147,17 @@
             }
             return node ? node.getAttribute('href') || '' : '';
         },
-        setHtml(html) {
+        setHtml(html, id = 0) {
             clearTimeout(changeTimer);
             changed = false;
             editor.setHTML(html);
+            session = id;
+            sequence = 0;
+        },
+        // An explicit read supersedes delayed change notifications from this page.
+        read() {
+            reportChange();
+            return JSON.stringify(snapshot());
         },
         // Reports pending changes now and returns the HTML
         flush() {

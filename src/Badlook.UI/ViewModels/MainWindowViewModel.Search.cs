@@ -40,7 +40,7 @@ public partial class MainWindowViewModel
     public bool HasPreviousPage => !_searchBusy && _previousPages.Count > 0;
     public bool HasNextPage => !_searchBusy && _nextPage != null;
     public string SearchStatus => _searchStatus;
-    public string EmptyListText => ShowingSearch ? _searchStatus : "No messages";
+    public string EmptyListText => ShowingSearch ? _searchStatus : _listError ?? "No messages";
 
     private void UpdateSearchStatus(string status, bool busy = false)
     {
@@ -131,7 +131,7 @@ public partial class MainWindowViewModel
                 _nextPage = new(last.Date, last.Id);
             }
             // Searching must never mark the first unread hit as read.
-            SelectedMessage = Messages.FirstOrDefault(m => m.Id == selectedId);
+            RestoreSelection(Messages.FirstOrDefault(m => m.Id == selectedId));
             var offset = _previousPages.Count * SearchPageSize;
             UpdateSearchStatus(Messages.Count == 0 ? "No matching messages" :
                 $"{offset + 1}–{offset + Messages.Count} · All accounts");

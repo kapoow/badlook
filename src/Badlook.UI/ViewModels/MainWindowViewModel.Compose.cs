@@ -61,6 +61,7 @@ public partial class MainWindowViewModel
         }
 
         FitComposers(keepOpen: Composers.FirstOrDefault(composer => composer.IsActive));
+        UpdateDraftOverflow();
     }
 
     private async Task StartNewMessageAsync()
@@ -143,22 +144,13 @@ public partial class MainWindowViewModel
         bool minimized = false, string? notice = null)
     {
         // A new draft sends the expanded one back to the strip; get its last typing before its editor goes
-        await FlushExpandedAsync();
+        if (!await FlushExpandedAsync()) return;
 
         // Replying to the same message again, or opening a draft already open, brings that draft back
         if (Composers.FirstOrDefault(composer =>
-                composer.DraftId == draftId || (sourceKey != null && composer.SourceKey == sourceKey)) is { } existing)
+                composer.DraftId == draftId || (!isStored && sourceKey != null && composer.SourceKey == sourceKey)) is { } existing)
         {
             SetDraftMinimized(existing, false);
-            return;
-        }
-
-        // Every other draft can be minimized to make room; if even that is not enough, refuse
-        var othersMinimized = Composers.Sum(composer => MinimizedComposerWidth + ComposerSpacing);
-        var width = minimized ? MinimizedComposerWidth : ComposerWidth;
-        if (width + othersMinimized + 2 * ComposerStripMargin > _composerAreaWidth)
-        {
-            StatusText = "Too many drafts open. Send or close one first.";
             return;
         }
 
@@ -222,7 +214,7 @@ public partial class MainWindowViewModel
     {
         if (minimized)
         {
-            await composer.FlushEditorAsync();
+            if (!await composer.FlushEditorAsync()) return;
             if (!Composers.Contains(composer))
                 return;
         }
@@ -237,8 +229,8 @@ public partial class MainWindowViewModel
     /// </summary>
     public async Task SetDraftExpandedAsync(ComposerViewModel composer, bool expanded)
     {
-        await composer.FlushEditorAsync();
-        await FlushExpandedAsync();
+        if (!await composer.FlushEditorAsync() || (ExpandedComposer != composer && !await FlushExpandedAsync()))
+            return;
         if (!Composers.Contains(composer))
             return;
 
@@ -301,16 +293,31 @@ public partial class MainWindowViewModel
 
     private double StripWidth()
     {
-        var inStrip = Composers.Where(composer => composer.IsInStrip).ToList();
+        var inStrip = Composers.Where(composer => !composer.IsExpanded).ToList();
         return inStrip.Sum(composer => composer.StripWidth)
                + Math.Max(0, inStrip.Count - 1) * ComposerSpacing
                + 2 * ComposerStripMargin;
     }
 
-    private Task FlushExpandedAsync() => ExpandedComposer?.FlushEditorAsync() ?? Task.CompletedTask;
+    private async Task<bool> FlushExpandedAsync() =>
+        ExpandedComposer is not { } expanded || await expanded.FlushEditorAsync();
+
+    public bool HasDraftOverflow { get; private set; }
+
+    public IReadOnlyList<ComposerViewModel> MinimizedDrafts => Composers.Where(c => c.IsMinimized).ToList();
+
+    private void UpdateDraftOverflow()
+    {
+        HasDraftOverflow = StripWidth() > _composerAreaWidth && Composers.Any(c => c.IsMinimized);
+        OnPropertyChanged(nameof(HasDraftOverflow));
+        OnPropertyChanged(nameof(MinimizedDrafts));
+        foreach (var composer in Composers)
+            composer.UpdateStripVisibility();
+    }
 
     private void OnExpandedComposerChanged()
     {
+        UpdateDraftOverflow();
         OnPropertyChanged(nameof(ExpandedComposer));
         OnPropertyChanged(nameof(HasExpandedComposer));
         foreach (var composer in Composers)
@@ -343,7 +350,7 @@ public partial class MainWindowViewModel
 
     private async Task SubmitDraftAsync(ComposerViewModel draft)
     {
-        await draft.FlushEditorAsync();
+        if (!await draft.FlushEditorAsync()) return;
 
         if (!EmailAddressList.TryParse(draft.To, out var to, out var error) ||
             !EmailAddressList.TryParse(draft.Cc, out var cc, out error) ||

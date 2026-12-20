@@ -47,6 +47,11 @@ public sealed class MailSearchTests
                     AccountRepository = db.Accounts, FolderRepository = db.Folders, MessageRepository = db.Messages
                 });
                 WaitUntil(() => vm.SelectedMessage?.Id == original.Id && !vm.IsLoading);
+                var stored = db.Messages.UpsertAsync(original with { IsRead = false });
+                WaitUntil(() => stored.IsCompletedSuccessfully);
+                var reload = vm.OnAccountsChangedAsync();
+                WaitUntil(() => reload.IsCompletedSuccessfully);
+                Assert.True(vm.SelectedMessage!.IsUnread);
                 var box = window.FindControl<TextBox>("FindBox")!;
                 box.Focus();
                 box.Text = "is:unread has:attachment subject:invoice";
@@ -68,12 +73,83 @@ public sealed class MailSearchTests
                 Assert.Equal(inbox.Id, vm.SelectedFolder?.Id);
                 Assert.False(vm.ShowingSearch);
                 Assert.True(string.IsNullOrEmpty(box.Text));
+                Assert.True(vm.SelectedMessage!.IsUnread);
             }
             finally
             {
                 window.Close();
             }
         }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Reload_RespectsLaterFolderSelectionAndClearsReaderOnFailure()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"badlook-reload-{Guid.NewGuid():N}.sqlite");
+        var db = new LocalMailDatabase(path);
+        await db.InitializeAsync();
+        var account = new MailAccount(Guid.NewGuid(), "Home", new EmailAddress("me@example.org"),
+            "imap", 993, true, "smtp", 465, true);
+        await db.Accounts.UpsertAsync(account);
+        var inbox = new MailFolder(Guid.NewGuid(), account.Id, "Inbox", "INBOX", MailFolderRole.Inbox);
+        var archive = new MailFolder(Guid.NewGuid(), account.Id, "Archive", "Archive", MailFolderRole.Archive);
+        foreach (var folder in new[] { inbox, archive })
+        {
+            await db.Folders.AddAsync(folder);
+            await db.Messages.AddAsync(new MailMessage(Guid.NewGuid(), account.Id, folder.Id, 1, "id", folder.Name,
+                account.EmailAddress, DateTimeOffset.UtcNow, true, false, false, "Preview", "Body", null));
+        }
+        var gate = new DelayedAccounts(db.Accounts);
+        var vm = new MainWindowViewModel();
+        vm.ApplyLoadedData(MainWindowData.CreateDesignData() with
+        {
+            AccountRepository = gate, FolderRepository = db.Folders, MessageRepository = db.Messages
+        });
+        await WaitForAsync(() => !vm.IsLoading);
+        var reload = vm.OnAccountsChangedAsync();
+        await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        vm.SelectedFolder = vm.Folders.Single(f => f.Id == archive.Id);
+        await WaitForAsync(() => vm.SelectedMessage?.FolderId == archive.Id);
+        gate.Resume.SetResult();
+        await reload;
+        Assert.Equal(archive.Id, vm.SelectedFolder?.Id);
+        Assert.Equal(archive.Id, vm.SelectedMessage?.FolderId);
+
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE messages RENAME TO inaccessible_messages";
+        await command.ExecuteNonQueryAsync();
+        vm.SelectedFolder = vm.Folders.Single(f => f.Id == inbox.Id);
+        await WaitForAsync(() => vm.EmptyListText.Contains("Could not load"));
+        Assert.Null(vm.SelectedMessage);
+        Assert.Empty(vm.Messages);
+    }
+
+    private sealed class DelayedAccounts(IAccountRepository inner) : IAccountRepository
+    {
+        private int _calls;
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<IReadOnlyList<MailAccount>> ListAsync(CancellationToken token = default)
+        {
+            if (++_calls == 2)
+            {
+                Started.SetResult();
+                await Resume.Task;
+            }
+            return await inner.ListAsync(token);
+        }
+        public Task<MailAccount?> GetByIdAsync(Guid id, CancellationToken token = default) => inner.GetByIdAsync(id, token);
+        public Task UpsertAsync(MailAccount account, CancellationToken token = default) => throw new NotSupportedException();
+        public Task DeleteAsync(Guid id, CancellationToken token = default) => throw new NotSupportedException();
+        public Task<MailAccount> ReplaceMailboxAsync(MailAccount account, CancellationToken token = default) => throw new NotSupportedException();
+    }
+
+    private static async Task WaitForAsync(Func<bool> done)
+    {
+        for (int i = 0; i < 200 && !done(); i++) await Task.Delay(25);
+        Assert.True(done());
     }
 
     private static void WaitUntil(Func<bool> done)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Badlook.Core.Accounts;
@@ -36,6 +37,11 @@ public sealed class AccountEditorViewModel : ViewModelBase
     private SecurityOption _smtpSecurity;
     private bool _showServerSettings;
     private bool _isBusy;
+    private readonly CancellationTokenSource _lifetime = new();
+    public bool CanCancel { get; private set; } = true;
+
+    internal void Cancel() => _lifetime.Cancel();
+
     private string? _imapResult;
     private string? _smtpResult;
     private bool _imapOk;
@@ -390,7 +396,7 @@ public sealed class AccountEditorViewModel : ViewModelBase
     /// </summary>
     public async Task<bool> SaveAsync()
     {
-        if (IsBusy || !TryBuild(out var account, out var credentials))
+        if (_lifetime.IsCancellationRequested || IsBusy || !TryBuild(out var account, out var credentials))
             return false;
 
         IsBusy = true;
@@ -407,6 +413,12 @@ public sealed class AccountEditorViewModel : ViewModelBase
                     return false;
                 }
             }
+
+            // The test may have ignored cancellation. After this point wait for the durable result.
+            if (_lifetime.IsCancellationRequested)
+                return false;
+            CanCancel = false;
+            OnPropertyChanged(nameof(CanCancel));
 
             // A newly typed password, or the stored one under a new username, is saved as tested;
             // otherwise the stored login stays
@@ -433,6 +445,8 @@ public sealed class AccountEditorViewModel : ViewModelBase
         }
         finally
         {
+            CanCancel = true;
+            OnPropertyChanged(nameof(CanCancel));
             IsBusy = false;
         }
     }
@@ -466,7 +480,15 @@ public sealed class AccountEditorViewModel : ViewModelBase
         SmtpResult = "Connecting...";
         OnPropertyChanged(nameof(HasResults));
 
-        var result = await Task.Run(() => _service.TestAsync(account, credentials));
+        ConnectionTestResult result;
+        try
+        {
+            result = await Task.Run(() => _service.TestAsync(account, credentials, _lifetime.Token));
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            return false;
+        }
         ImapOk = result.ImapError == null;
         SmtpOk = result.SmtpError == null;
         ImapResult = result.ImapError ?? "Connected";

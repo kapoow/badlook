@@ -751,18 +751,33 @@
         <Panel x:Name="ComposerArea"
                IsVisible="{Binding ShowContent}"
                SizeChanged="ComposerArea_SizeChanged">
+            <Button Classes="accent" Content="Minimized drafts" IsVisible="{Binding HasDraftOverflow}"
+                    HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,8"
+                    AutomationProperties.Name="Show minimized drafts">
+                <Button.Flyout>
+                    <MenuFlyout ItemsSource="{Binding MinimizedDrafts}" Placement="TopEdgeAlignedLeft">
+                        <MenuFlyout.ItemContainerTheme>
+                            <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="vm:ComposerViewModel">
+                                <Setter Property="Header" Value="{Binding HeaderTitle}"/>
+                                <Setter Property="Command" Value="{Binding ToggleMinimizedCommand}"/>
+                            </ControlTheme>
+                        </MenuFlyout.ItemContainerTheme>
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
             <ItemsControl ItemsSource="{Binding Composers}"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Bottom"
-                          Margin="16,0,16,0">
+                          Margin="10,0,10,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal" Spacing="12"/>
+                        <StackPanel Orientation="Horizontal"/>
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:ComposerViewModel">
                         <Border Classes="floating"
+                                Margin="6,0"
                                 Width="{Binding StripWidth}"
                                 Height="{Binding StripHeight}"
                                 IsVisible="{Binding IsInStrip}"

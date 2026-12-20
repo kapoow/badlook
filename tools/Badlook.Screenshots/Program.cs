@@ -1,7 +1,7 @@
 // Renders Badlook's main window off-screen (Avalonia headless + Skia) and saves PNGs.
 //
 // Usage: dotnet run --project tools/Badlook.Screenshots -- [--out <dir>] [--unread] [--demo] [state...]
-//   states: unified (default), folder, search, compose, reply, drafts, expanded, discard, draftsfolder, attachments, settings, removeaccount, account, accountfolders, welcome, actions,
+//   states: unified (default), folder, search, compose, reply, drafts, overflow, expanded, discard, draftsfolder, attachments, settings, removeaccount, account, accountfolders, welcome, actions,
 //           notices (remote images and mailing list), unsubscribe (its confirmation)
 //   --demo    use fictional mail and default settings for shareable screenshots
 //   --unread  marks a few recent messages unread first, to show unread styling
@@ -161,6 +161,15 @@ static void Render(string state, string databasePath, IAppSettingsStore settings
         case "reply":
             viewModel.ReplyAllCommand.Execute(null);
             Settle(() => viewModel.Composers.Count > 0);
+            break;
+        case "overflow":
+            window.Width = 900;
+            Settle(() => window.Bounds.Width == 900);
+            foreach (var subject in new[] { "Print delivery", "Island tickets", "Friday meeting", "Photo proofs", "Gallery opening" })
+            {
+                viewModel.NewMessageCommand.Execute(null);
+                viewModel.Composers[0].Subject = subject;
+            }
             break;
         case "drafts":
             // A reply, then a new message next to it, then a third that pushes the reply into a bar
