@@ -360,8 +360,10 @@ public sealed class MailSyncServiceTests
         Assert.Empty(_server.ListHeaderFetches);
     }
 
-    [Fact]
-    public async Task MessagesCachedWithoutListHeaders_GetThemOnceWithoutDownloadingAgain()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MessagesCachedWithoutListHeaders_RetryOnlyUnansweredUids(bool partial)
     {
         await InitializeAsync();
         _server.Inbox.Add(1);
@@ -380,14 +382,21 @@ public sealed class MailSyncServiceTests
 
         _server.InboxListHeaders[2] = ("<mailto:leave@example.com>", string.Empty);
         var batchesBefore = _server.FetchedUidBatches.Count;
-
+        if (partial) _server.OmitListHeadersFor = 2;
         await SyncAsync();
+        if (partial)
+        {
+            Assert.Equal([2u], await _database.Messages.GetUidsWithoutListHeadersAsync(inboxId));
+            _server.OmitListHeadersFor = null;
+            await SyncAsync();
+            Assert.Equal([2u], _server.ListHeaderFetches[1]);
+        }
         await SyncAsync();
 
         var messages = await ListInboxAsync();
         Assert.Equal(string.Empty, messages[1].ListUnsubscribe);
         Assert.NotNull(messages[2].MailingList!.Mailto);
-        Assert.Single(_server.ListHeaderFetches);
+        Assert.Equal(partial ? 2 : 1, _server.ListHeaderFetches.Count);
         Assert.Equal(new uint[] { 2, 1 }, _server.ListHeaderFetches[0]);
         Assert.Equal(batchesBefore, _server.FetchedUidBatches.Count);
         Assert.Empty(await _database.Messages.GetUidsWithoutListHeadersAsync(inboxId));

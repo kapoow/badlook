@@ -1,7 +1,7 @@
 // Renders Badlook's main window off-screen (Avalonia headless + Skia) and saves PNGs.
 //
 // Usage: dotnet run --project tools/Badlook.Screenshots -- [--out <dir>] [--unread] [--demo] [state...]
-//   states: unified (default), folder, search, compose, reply, drafts, overflow, expanded, discard, draftsfolder, attachments, settings, removeaccount, account, accountfolders, welcome, actions,
+//   states: unified (default), folder, search, compose, reply, drafts, overflow, expanded, discard, draftsfolder, draftattachments, attachments, settings, removeaccount, account, accountfolders, welcome, actions,
 //           notices (remote images and mailing list), unsubscribe (its confirmation)
 //   --demo    use fictional mail and default settings for shareable screenshots
 //   --unread  marks a few recent messages unread first, to show unread styling
@@ -200,6 +200,25 @@ static void Render(string state, string databasePath, IAppSettingsStore settings
                 Settle(() => viewModel.Composers.Count > 0);
             }
             break;
+        case "draftattachments":
+        {
+            var folder = viewModel.Folders.First(f => f.Role == Badlook.Core.Mail.MailFolderRole.Drafts);
+            var id = Guid.NewGuid();
+            var drafts = new LocalMailDatabase(databasePath).Drafts;
+            Task.Run(async () =>
+            {
+                await drafts.SaveContentAsync(new Badlook.Core.Mail.DraftContent(id, folder.AccountId,
+                    "mira@example.org", "", "", "Proofs for Friday", "Hi Mira, here are the proofs and my notes.", null, [], null,
+                    [new(Guid.NewGuid(), "Proofs.pdf", "application/pdf", new byte[128_000]),
+                     new(Guid.NewGuid(), "Notes.txt", "text/plain", new byte[900])]));
+                await drafts.SetOpenAsync(id, false);
+            }).GetAwaiter().GetResult();
+            viewModel.SelectedFolder = folder;
+            Settle(() => viewModel.Messages.Any(m => m.Id == id));
+            viewModel.SelectedMessage = viewModel.Messages.Single(m => m.Id == id);
+            Settle(() => viewModel.SelectedAttachments.Count == 2);
+            break;
+        }
         case "attachments":
             // The reader shows the sample attachments; a composer shows attaching files
             Settle(() => viewModel.HasSelectedAttachments, 2000);

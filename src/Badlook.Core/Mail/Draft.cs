@@ -37,7 +37,8 @@ public sealed record Draft(
     DateTimeOffset UpdatedAt,
     string? BodyHtml = null,
     uint ReplacesUidValidity = 0,
-    string? SendMessageId = null)
+    string? SendMessageId = null,
+    bool HasAttachments = false)
 {
     /// <summary>
     /// Logical draft id. Concurrent versions can share it, so it never authorizes deletion.

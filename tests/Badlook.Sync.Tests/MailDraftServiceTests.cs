@@ -458,6 +458,46 @@ public sealed class MailDraftServiceTests
         Assert.Empty(_server.Drafts.Messages);
     }
 
+    [Fact]
+    public async Task DraftCleanup_FailedDisposalDoesNotBlockNextPushOrCloseBorrowedConnection()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+        _server.FailDispose = true;
+        Assert.True(await service.TryPushAsync(id));
+        _server.FailDispose = false;
+        Assert.Equal(1, _server.DisposeAttempts);
+
+        await service.SaveAsync(Content(id, "Updated"));
+        await using var borrowed = await _server.ConnectAsync(_account, new AccountCredentials("test", "test"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        Assert.Equal(new DraftPushResult(1, 0), await service.PushPendingAsync(_account, borrowed, timeout.Token));
+        Assert.Equal(1, _server.DisposeAttempts);
+        Assert.Equal("Updated", Assert.Single(_server.Drafts.Messages.Values).Message.Subject);
+    }
+
+    [Fact]
+    public async Task DraftCleanup_SenderChangeAttemptsBothOwnedConnectionsEvenIfTheFirstFails()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id));
+        Assert.True(await service.TryPushAsync(id));
+        var other = _account with { Id = Guid.NewGuid(), EmailAddress = new EmailAddress("other@example.com") };
+        await _database.Accounts.UpsertAsync(other);
+        var folder = _draftsFolder with { Id = Guid.NewGuid(), AccountId = other.Id };
+        await _database.Folders.AddAsync(folder);
+        await _database.Folders.SetSyncStateAsync(folder.Id, new(1, null));
+        await service.SaveAsync(Content(id) with { AccountId = other.Id });
+        _server.FailDispose = true;
+        var before = _server.DisposeAttempts;
+        Assert.True(await service.TryPushAsync(id));
+        Assert.Equal(before + 2, _server.DisposeAttempts);
+    }
+
     private MailDraftService CreateService()
     {
         return new MailDraftService(

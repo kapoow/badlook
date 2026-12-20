@@ -77,6 +77,10 @@ internal sealed class FakeMailServer : IMailServerConnector
     /// <summary>Inbox messages' List-Unsubscribe and List-Unsubscribe-Post headers; others have none.</summary>
     public Dictionary<uint, (string Unsubscribe, string Post)> InboxListHeaders { get; } = [];
 
+    public uint? OmitListHeadersFor { get; set; }
+    public bool FailDispose { get; set; }
+    public int DisposeAttempts { get; private set; }
+
     /// <summary>UID batches asked for by header-only fetches.</summary>
     public List<IReadOnlyCollection<uint>> ListHeaderFetches { get; } = [];
 
@@ -277,7 +281,7 @@ internal sealed class FakeMailServer : IMailServerConnector
             CheckGeneration(folderFullName, expectedValidity);
             server.ListHeaderFetches.Add(uids);
             return Task.FromResult<IReadOnlyList<MailingListHeaders>>(uids
-                .Where(server.Inbox.Messages.ContainsKey)
+                .Where(uid => uid != server.OmitListHeadersFor && server.Inbox.Messages.ContainsKey(uid))
                 .Select(server.ListHeadersOf)
                 .ToList());
         }
@@ -390,7 +394,13 @@ internal sealed class FakeMailServer : IMailServerConnector
                 draft.Message.Attachments);
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            server.DisposeAttempts++;
+            return server.FailDispose
+                ? ValueTask.FromException(new IOException("Simulated cleanup failure"))
+                : ValueTask.CompletedTask;
+        }
     }
 }
 

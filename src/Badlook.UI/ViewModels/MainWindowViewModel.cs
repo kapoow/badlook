@@ -800,7 +800,7 @@ public partial class MainWindowViewModel : ViewModelBase
             localDate.ToString("F"),
             IsRead: true,
             IsFlagged: false,
-            HasAttachments: false,
+            HasAttachments: draft.HasAttachments,
             draft.Body,
             draft.BodyHtml,
             accountId,

@@ -183,6 +183,35 @@ public sealed class SendStateTests
         Assert.Contains(owner.Composers, d => d.Subject == "Draft 2" && d.IsOpenInStrip);
     }
 
+    [Fact]
+    public async Task ClosedLocalDrafts_ShowOnlyTheSelectedDraftsAttachmentsOffline()
+    {
+        var (db, owner) = await OpenAsync();
+        await db.Folders.AddAsync(new MailFolder(Guid.NewGuid(), Account.Id, "Drafts", "Drafts", MailFolderRole.Drafts));
+        for (var count = 0; count <= 2; count++)
+        {
+            var id = Guid.NewGuid();
+            var files = Enumerable.Range(1, count).Select(i =>
+                new AttachmentData(Guid.NewGuid(), $"file-{count}-{i}.txt", "text/plain", [(byte)i])).ToArray();
+            await db.Drafts.SaveContentAsync(new DraftContent(id, Account.Id, "", "", "", $"Draft {count}", "Text", null, [], null, files));
+            await db.Drafts.SetOpenAsync(id, false);
+        }
+        await owner.OnAccountsChangedAsync();
+        var items = owner.Messages.OrderBy(m => m.Subject).ToArray();
+        Assert.Equal([false, true, true], items.Select(m => m.HasAttachments));
+        owner.SelectedMessage = items[1];
+        owner.SelectedMessage = items[0];
+        Assert.Empty(owner.SelectedAttachments);
+        Assert.Null(owner.AttachmentStatus);
+        owner.SelectedMessage = items[2];
+        await WaitUntilAsync(() => Task.FromResult(!owner.HasAttachmentStatus));
+        Assert.Equal(["file-2-1.txt", "file-2-2.txt"], owner.SelectedAttachments.Select(a => a.FileName));
+        Assert.Equal(new byte[] { 2 }, await owner.GetAttachmentContentAsync(owner.SelectedAttachments[1]));
+        owner.SelectedMessage = items[1];
+        await WaitUntilAsync(() => Task.FromResult(!owner.HasAttachmentStatus));
+        Assert.Equal("file-1-1.txt", Assert.Single(owner.SelectedAttachments).FileName);
+    }
+
     private async Task<(LocalMailDatabase, MainWindowViewModel)> OpenAsync()
     {
         var db = new LocalMailDatabase(_path);
@@ -201,6 +230,7 @@ public sealed class SendStateTests
             MessageRepository = db.Messages,
             SendService = send,
             DraftService = drafts,
+            AttachmentService = new MailAttachmentService(db.Accounts, db.Folders, db.Messages, db.Attachments, null!, credentials),
             AccountSetup = new AccountSetupService(db.Accounts, credentials, null!, _sender),
             Folders = [],
             Messages = [],

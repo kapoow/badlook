@@ -149,7 +149,7 @@ public sealed class MailDraftService
             : [];
 
         await _draftRepository.AddAsync(draft, attachments, cancellationToken);
-        return new OpenedDraft(draft, attachments);
+        return new OpenedDraft(draft with { HasAttachments = attachments.Count > 0 }, attachments);
     }
 
     /// <summary>
@@ -250,9 +250,9 @@ public sealed class MailDraftService
     public async Task<bool> TryPushAsync(Guid id, CancellationToken cancellationToken = default)
     {
         await _serverLock.WaitAsync(cancellationToken);
-        var connections = new ConnectionCache(this, borrowed: null);
         try
         {
+            await using var connections = new ConnectionCache(this, borrowed: null);
             var draft = await _draftRepository.GetAsync(id, cancellationToken);
             return draft == null || await PushAsync(draft, connections, cancellationToken);
         }
@@ -263,7 +263,6 @@ public sealed class MailDraftService
         }
         finally
         {
-            await connections.DisposeAsync();
             _serverLock.Release();
         }
     }
@@ -277,9 +276,9 @@ public sealed class MailDraftService
         CancellationToken cancellationToken = default)
     {
         await _serverLock.WaitAsync(cancellationToken);
-        var connections = new ConnectionCache(this, (account.Id, connection));
         try
         {
+            await using var connections = new ConnectionCache(this, (account.Id, connection));
             var drafts = await _draftRepository.ListPendingByAccountAsync(account.Id, cancellationToken);
             var pushed = 0;
             var remaining = 0;
@@ -308,7 +307,6 @@ public sealed class MailDraftService
         }
         finally
         {
-            await connections.DisposeAsync();
             _serverLock.Release();
         }
     }
@@ -475,7 +473,15 @@ public sealed class MailDraftService
         {
             foreach (var connection in _opened.Values)
             {
-                await connection.DisposeAsync();
+                try
+                {
+                    await connection.DisposeAsync();
+                }
+                catch (Exception ex)
+                {
+                    // Cleanup must neither undo a confirmed upload nor skip other owned connections.
+                    Console.WriteLine($"Draft connection cleanup failed: {ex.GetType().Name}");
+                }
             }
 
             _opened.Clear();

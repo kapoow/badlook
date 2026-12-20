@@ -299,17 +299,18 @@ public sealed class MailSyncService
             return 0;
 
         Console.WriteLine($"  Fetching mailing-list headers for {missing.Count} message(s)...");
+        var updated = 0;
         foreach (var batch in missing.Chunk(ListHeaderBatchSize))
         {
             var fetched = (await connection.FetchListHeadersAsync(localFolder.FullName, validity, batch, cancellationToken))
                 .ToDictionary(headers => headers.Uid);
-            var headers = batch
-                .Select(uid => fetched.GetValueOrDefault(uid) ?? new MailingListHeaders(uid, string.Empty, string.Empty))
-                .ToList();
+            // An empty header set is a reply. An omitted UID stays unknown until a later sync.
+            var headers = batch.Where(fetched.ContainsKey).Select(uid => fetched[uid]).ToList();
             await _messageRepository.SetListHeadersAsync(localFolder.Id, headers, cancellationToken);
+            updated += headers.Count;
         }
 
-        return missing.Count;
+        return updated;
     }
 
     private async Task<int> DownloadNewMessagesAsync(

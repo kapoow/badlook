@@ -350,7 +350,8 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
                 DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("updated_at")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                 GetNullableString(reader, "body_html"),
                 checked((uint)reader.GetInt64(reader.GetOrdinal("replaces_uid_validity"))),
-                GetNullableString(reader, "send_message_id")));
+                GetNullableString(reader, "send_message_id"),
+                GetBoolean(reader, "has_attachments")));
         }
 
         return drafts;
@@ -371,7 +372,8 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
         SELECT
             id, account_id, to_text, cc_text, bcc_text, subject, body, body_html, in_reply_to, references_header,
             source_key, is_open, revision, uploaded_revision, uploaded_folder_id, replaces_folder_id,
-            replaces_uid, replaces_uid_validity, is_deleted, updated_at, send_message_id
+            replaces_uid, replaces_uid_validity, is_deleted, updated_at, send_message_id,
+            EXISTS (SELECT 1 FROM draft_attachments WHERE draft_id = drafts.id) AS has_attachments
         FROM drafts
         """;
 }
