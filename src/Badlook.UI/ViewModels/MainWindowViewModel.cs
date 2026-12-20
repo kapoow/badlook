@@ -392,14 +392,13 @@ public partial class MainWindowViewModel : ViewModelBase
         var status = result.Failures switch
         {
             [] => $"Updated {DateTime.Now:HH:mm}",
-            [var failure] when _accounts.Count == 1 => $"Sync failed: {failure.Error}",
-            [var failure] => $"Sync failed for {failure.Account.DisplayName}: {failure.Error}",
-            var failures => $"Sync failed for {failures.Count} accounts: {string.Join(", ", failures.Select(f => f.Account.DisplayName))}",
+            [var failure] => $"Sync failed: {failure.Error}",
+            var failures => $"Sync failed for {failures.Count} accounts. Check the connection and account settings.",
         };
 
         if (result.FolderFailures.Count > 0)
         {
-            var folders = string.Join(", ", result.FolderFailures);
+            var folders = string.Join(", ", result.FolderFailures.Distinct());
             status = result.Failures.Count == 0 ? $"Partial sync. Check {folders}" : $"{status} · Check {folders}";
         }
         if (result.PausedChanges > 0)

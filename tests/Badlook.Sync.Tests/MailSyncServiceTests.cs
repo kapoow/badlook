@@ -1,9 +1,11 @@
 using Badlook.Core.Accounts;
 using Badlook.Core.Mail;
+using Badlook.Mail;
 using Badlook.Storage.Database;
 
 namespace Badlook.Sync.Tests;
 
+[Collection("Sync console")]
 public sealed class MailSyncServiceTests
 {
     private readonly FakeMailServer _server = new();
@@ -201,6 +203,47 @@ public sealed class MailSyncServiceTests
     }
 
     [Fact]
+    public async Task ServerDetailsStayOutOfSyncStatusQueueAndConsole()
+    {
+        await InitializeAsync();
+        _server.Inbox.Add(1);
+        await SyncAsync();
+        var message = (await ListInboxAsync())[1];
+        var flags = CreateFlagService(_server);
+        await flags.SetReadStateAsync(message.Id, true);
+
+        const string marker = @"r14@example.invalid https://example.invalid/r14 C:\r14\profile";
+        var error = await Assert.ThrowsAsync<MailServerException>(() =>
+            MailServerErrors.RunAsync(() => throw new IOException(marker)));
+        _server.ConnectError = error;
+        var log = await SyncConsoleCollection.CaptureAsync(async () =>
+        {
+            Assert.False(await flags.TryPushAsync(message.Id, MessageFlagKind.Seen));
+            var failure = Assert.Single((await SyncAsync()).Failures);
+            Assert.DoesNotContain("r14", failure.Error);
+            Assert.Contains("Could not connect", failure.Error);
+        });
+
+        var queued = Assert.Single(await _database.PendingFlagChanges.ListByAccountAsync(_account.Id));
+        Assert.Equal("ConnectionFailed", queued.LastError);
+        Assert.Contains(nameof(MailServerException), log);
+        Assert.DoesNotContain("r14", log);
+        Assert.DoesNotContain(message.Id.ToString(), log);
+        Assert.DoesNotContain(_account.EmailAddress.Address, log);
+    }
+
+    [Fact]
+    public async Task FolderError_DoesNotEchoServerOrAccountText()
+    {
+        await InitializeAsync();
+        await _database.Accounts.UpsertAsync(_account with { DisplayName = "r14@example.invalid" });
+        const string name = "r14-private";
+        _server.ExtraFolders.Add(new RemoteMailFolder(name, name, MailFolderRole.Unknown));
+        _server.FailedFolder = name;
+        Assert.DoesNotContain("r14", Assert.Single((await SyncAsync()).FolderFailures));
+    }
+
+    [Fact]
     public async Task MarkRead_WhenServerReachable_PushesAndClearsQueue()
     {
         await InitializeAsync();
@@ -377,7 +420,7 @@ public sealed class MailSyncServiceTests
             CancellationToken cancellationToken = default)
         {
             if (account.Id == failingAccountId)
-                throw new MailServerException(MailServerErrorKind.AuthenticationFailed, "Authentication failed");
+                throw new MailServerException(MailServerErrorKind.AuthenticationFailed, new IOException("broken@example.com"));
 
             return inner.ConnectAsync(account, credentials, cancellationToken);
         }

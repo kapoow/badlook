@@ -258,7 +258,7 @@ public sealed class MailDraftService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Console.WriteLine($"Draft {id} stays pending: {ex.GetType().Name}");
+            Console.WriteLine($"Draft stays pending: {ex.GetType().Name}");
             return false;
         }
         finally
@@ -298,7 +298,7 @@ public sealed class MailDraftService
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    Console.WriteLine($"  Draft {draft.Id} stays pending: {ex.GetType().Name}");
+                    Console.WriteLine($"  Draft stays pending: {ex.GetType().Name}");
                     remaining++;
                 }
             }
@@ -331,7 +331,7 @@ public sealed class MailDraftService
             : await _folderRepository.GetByRoleAsync(account.Id, MailFolderRole.Drafts, cancellationToken);
         if (account == null || folder == null)
         {
-            Console.WriteLine($"Draft {draft.Id} stays local: no Drafts folder known for its account yet");
+            Console.WriteLine("Draft stays local: no Drafts folder known for its account yet");
             return false;
         }
 
@@ -395,7 +395,7 @@ public sealed class MailDraftService
             return; // Gone locally, so nothing left to clean up
 
         var connection = await connections.GetAsync(account, cancellationToken)
-                         ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
+                         ?? throw new InvalidOperationException("No credentials configured for this account.");
 
         var validity = await ExpectedValidityAsync(folder, draft, cancellationToken);
         await connection.DeleteMessageAsync(folder.FullName, validity, uid, cancellationToken);

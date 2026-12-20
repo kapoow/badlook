@@ -124,7 +124,7 @@ public sealed class MailMoveService
             var credentials = account == null ? null : await _credentialStore.GetAsync(account, cancellationToken);
             if (account == null || credentials == null)
             {
-                Console.WriteLine($"Move of message {messageId} stays queued: no account or password");
+                Console.WriteLine("Move stays queued: no account or password");
                 await TryRecordFailureAsync(move, "MissingLogin");
                 return false;
             }
@@ -135,7 +135,7 @@ public sealed class MailMoveService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Console.WriteLine($"Move of message {messageId} stays queued: {ex.GetType().Name}");
+            Console.WriteLine($"Move stays queued: {ex.GetType().Name}");
             if (move != null)
             {
                 await TryRecordFailureAsync(move, ex is MailServerException server ? server.Kind.ToString() : ex.GetType().Name);
@@ -168,7 +168,7 @@ public sealed class MailMoveService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Console.WriteLine($"  Queued move of UID {move.ImapUid} failed: {ex.GetType().Name}");
+                Console.WriteLine($"  Queued move failed: {ex.GetType().Name}");
                 await TryRecordFailureAsync(move, ex is MailServerException server ? server.Kind.ToString() : ex.GetType().Name);
                 remaining++;
             }

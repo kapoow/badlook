@@ -349,7 +349,7 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         }
 
         if (folder == null)
-            throw new InvalidOperationException($"The server did not create the folder {name}.");
+            throw new InvalidOperationException("The server did not create the requested folder.");
 
         // Webmail often only shows subscribed folders
         await folder.SubscribeAsync(cancellationToken);

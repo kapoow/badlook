@@ -152,13 +152,14 @@ public sealed class AccountSetupServiceTests
 
         Assert.True((await service.TestAsync(account, Password())).Succeeded);
 
-        _server.ConnectError = new MailServerException(MailServerErrorKind.AuthenticationFailed, "The server didn't accept the username or password.");
-        _sender.Error = new MailServerException(MailServerErrorKind.HostNotFound, "The server smtp.example.com could not be found.");
+        var reply = new IOException(@"user@example.invalid https://example.invalid/token C:\private\profile");
+        _server.ConnectError = new MailServerException(MailServerErrorKind.AuthenticationFailed, reply);
+        _sender.Error = new MailServerException(MailServerErrorKind.HostNotFound, reply);
         var result = await service.TestAsync(account, Password());
 
         Assert.False(result.Succeeded);
-        Assert.Equal("The server didn't accept the username or password.", result.ImapError);
-        Assert.Equal("The server smtp.example.com could not be found.", result.SmtpError);
+        Assert.Equal("Authentication failed. Check the username and password.", result.ImapError);
+        Assert.Equal("The server could not be found. Check the server name.", result.SmtpError);
     }
 
     [Fact]
@@ -174,7 +175,8 @@ public sealed class AccountSetupServiceTests
         Assert.Equal("secret", (await _credentials.GetAsync(account))!.Password);
 
         var duplicate = Account("ME@example.com");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAsync(duplicate, Password()));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SaveAsync(duplicate, Password()));
+        Assert.DoesNotContain("example.com", error.Message);
         Assert.Single(await _database.Accounts.ListAsync());
     }
 

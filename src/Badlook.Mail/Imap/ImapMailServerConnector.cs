@@ -16,7 +16,7 @@ public sealed class ImapMailServerConnector(ServerCertificatePolicy? certificate
 
         try
         {
-            await MailServerErrors.RunAsync(account.ImapHost, account.ImapPort, async () =>
+            await MailServerErrors.RunAsync(async () =>
             {
                 await client.ConnectAsync(
                     account.ImapHost,

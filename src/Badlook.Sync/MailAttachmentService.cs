@@ -127,7 +127,7 @@ public sealed class MailAttachmentService
             return;
 
         var credentials = await _credentialStore.GetAsync(account, cancellationToken)
-                          ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
+                          ?? throw new InvalidOperationException("No credentials configured for this account.");
 
         await using var connection = await _connector.ConnectAsync(account, credentials, cancellationToken);
         var fetched = await connection.FetchMessagesAsync(folder.FullName, message.UidValidity, [message.ImapUid], cancellationToken).ToListAsync(cancellationToken);

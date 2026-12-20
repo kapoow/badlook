@@ -8,6 +8,7 @@ namespace Badlook.Sync.Tests;
 /// <summary>
 /// The HTTP pieces against a real local server. Tests let the client reach loopback; the default client must not.
 /// </summary>
+[Collection("Sync console")]
 public sealed class PublicWebTests : IDisposable
 {
     private readonly HttpListener _server = new();
@@ -44,6 +45,22 @@ public sealed class PublicWebTests : IDisposable
         // The service only takes absolute http(s); the address check stops it at connect time
         Assert.Null(await images.FetchAsync($"{_baseUrl}/logo.png"));
         Assert.Empty(_requests);
+    }
+
+    [Fact]
+    public async Task RemoteImageFailure_DoesNotLogTheRequestUrl()
+    {
+        using var images = new RemoteImageService(new HttpClient(new FailedRequest()));
+        var log = await SyncConsoleCollection.CaptureAsync(async () =>
+            Assert.Null(await images.FetchAsync("https://r14.example.org/image?token=r14-private")));
+        Assert.Contains(nameof(HttpRequestException), log);
+        Assert.DoesNotContain("r14", log);
+    }
+
+    private sealed class FailedRequest : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            throw new HttpRequestException($"Cannot load {request.RequestUri}");
     }
 
     [Fact]

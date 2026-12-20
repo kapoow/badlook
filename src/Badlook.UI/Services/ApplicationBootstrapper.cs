@@ -141,12 +141,12 @@ public sealed class ApplicationBootstrapper
         try
         {
             var policy = ServerCertificatePolicy.AlsoTrusting(path);
-            Console.WriteLine($"Dev: also trusting the server certificate in {path}");
+            Console.WriteLine("Dev: also trusting the configured development certificate");
             return policy;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or ArgumentException)
         {
-            Console.WriteLine($"Dev: could not read BADLOOK_DEV_TRUSTED_CERT ({path}): {ex.GetType().Name}");
+            Console.WriteLine($"Dev: could not read BADLOOK_DEV_TRUSTED_CERT: {ex.GetType().Name}");
             return ServerCertificatePolicy.Default;
         }
     }

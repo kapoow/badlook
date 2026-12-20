@@ -29,7 +29,7 @@ sealed class Program
         {
             // Variables set in the shell win, so a single run can override .env (e.g. BADLOOK_DATA_DIR=...)
             DotNetEnv.Env.NoClobber().Load(envPath);
-            Console.WriteLine($"Loaded environment from: {envPath}");
+            Console.WriteLine("Dev: loaded environment file");
         }
 
 #endif
@@ -39,7 +39,7 @@ sealed class Program
                 Directory.CreateDirectory(dataDirectory);
             else
                 Directory.CreateDirectory(dataDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            Console.WriteLine($"Dev: using data directory {dataDirectory} (database and settings.json)");
+            Console.WriteLine("Dev: using a custom data directory");
         }
     }
 

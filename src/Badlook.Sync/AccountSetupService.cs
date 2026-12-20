@@ -85,7 +85,7 @@ public sealed class AccountSetupService
     {
         var accounts = await _accountRepository.ListAsync(cancellationToken);
         if (accounts.Any(other => other.Id != account.Id && other.EmailAddress.Equals(account.EmailAddress)))
-            throw new InvalidOperationException($"{account.EmailAddress.Address} is already added.");
+            throw new InvalidOperationException("This email address is already added.");
 
         var existing = accounts.FirstOrDefault(other => other.Id == account.Id);
         if (existing == null && credentials == null)

@@ -56,7 +56,7 @@ public sealed class SmtpMailSender(ServerCertificatePolicy? certificatePolicy = 
     private Task ConnectAsync(SmtpClient client, MailAccount account, AccountCredentials credentials, CancellationToken cancellationToken)
     {
         (certificatePolicy ?? ServerCertificatePolicy.Default).ApplyTo(client);
-        return MailServerErrors.RunAsync(account.SmtpHost, account.SmtpPort, async () =>
+        return MailServerErrors.RunAsync(async () =>
         {
             await client.ConnectAsync(account.SmtpHost, account.SmtpPort, MailServerErrors.SecurityOptions(account.SmtpUseSsl), cancellationToken);
             await client.AuthenticateAsync(credentials.Username, credentials.Password, cancellationToken);

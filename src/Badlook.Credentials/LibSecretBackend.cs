@@ -40,8 +40,7 @@ internal sealed class LibSecretBackend : ISecretBackend
                 // prompt was dismissed or never shown, so don't report that as a missing password
                 if (ItemExists(attributes))
                     throw new CredentialStoreUnavailableException(
-                        $"The keyring is locked, so the password for {key} can't be read. Unlock it (for example with "
-                        + $"'secret-tool lookup account {key}' in a terminal) and sync again.");
+                        "The keyring is locked. Unlock it in your system password manager and sync again.");
                 return null;
             }
 
@@ -143,10 +142,9 @@ internal sealed class LibSecretBackend : ISecretBackend
         var message = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(error, 8)) ?? "unknown error";
         g_error_free(error);
 
-        var hint = message.Contains("org.freedesktop.secrets", StringComparison.Ordinal)
-            ? " No keyring service is running; install one such as gnome-keyring."
-            : string.Empty;
-        throw new CredentialStoreUnavailableException($"The keyring refused the request: {message}.{hint}");
+        throw new CredentialStoreUnavailableException(message.Contains("org.freedesktop.secrets", StringComparison.Ordinal)
+            ? "Check that a keyring service such as gnome-keyring is installed and running."
+            : "The keyring refused the request. Unlock it and try again.");
     }
 
     private static IntPtr CreateSchema()

@@ -16,10 +16,16 @@ public enum MailServerErrorKind
 }
 
 /// <summary>
-/// Connecting or logging in to a mail server failed. <see cref="Exception.Message"/> is written for people.
+/// Only the error kind determines the user-facing text. Server replies stay in the inner exception.
 /// </summary>
-public sealed class MailServerException(MailServerErrorKind kind, string message, Exception? innerException = null)
-    : Exception(message, innerException)
+public sealed class MailServerException(MailServerErrorKind kind, Exception? innerException = null)
+    : Exception(kind switch
+    {
+        MailServerErrorKind.AuthenticationFailed => "Authentication failed. Check the username and password.",
+        MailServerErrorKind.HostNotFound => "The server could not be found. Check the server name.",
+        MailServerErrorKind.SecurityFailed => "Could not establish a secure connection. Check the port and TLS settings.",
+        _ => "Could not connect. Check the server settings and connection."
+    }, innerException)
 {
     public MailServerErrorKind Kind { get; } = kind;
 }

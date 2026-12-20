@@ -58,7 +58,7 @@ public static class PublicWebClient
 
         var allowed = addresses.Where(allowAddress).ToList();
         if (allowed.Count == 0)
-            throw new HttpRequestException($"{host} is not on the public internet; mail may not make Badlook connect to it.");
+            throw new HttpRequestException("Mail can only connect to a public internet address.");
 
         Exception? lastError = null;
         foreach (var address in allowed)
@@ -81,6 +81,6 @@ public static class PublicWebClient
             }
         }
 
-        throw new HttpRequestException($"Could not connect to {host}.", lastError);
+        throw new HttpRequestException("Could not connect to the web server.", lastError);
     }
 }

@@ -43,10 +43,10 @@ public sealed class MailSendService
         CancellationToken cancellationToken = default)
     {
         var account = await _accountRepository.GetByIdAsync(accountId, cancellationToken)
-                      ?? throw new InvalidOperationException($"Account {accountId} not found.");
+                      ?? throw new InvalidOperationException("The sending account was not found.");
 
         var credentials = await _credentialStore.GetAsync(account, cancellationToken)
-                          ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
+                          ?? throw new InvalidOperationException("No credentials configured for this account.");
 
         var rawMessage = await _sender.SendAsync(account, credentials, message, cancellationToken);
         if (accepted != null)

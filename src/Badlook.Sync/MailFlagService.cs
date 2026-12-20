@@ -66,7 +66,7 @@ public sealed class MailFlagService
             var credentials = account == null ? null : await _credentialStore.GetAsync(account, cancellationToken);
             if (account == null || credentials == null)
             {
-                Console.WriteLine($"Flag change for message {messageId} stays queued: no account or credentials");
+                Console.WriteLine("Flag change stays queued: no account or credentials");
                 await TryRecordFailureAsync(change, "MissingLogin");
                 return false;
             }
@@ -76,7 +76,7 @@ public sealed class MailFlagService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Console.WriteLine($"Flag change for message {messageId} stays queued: {ex.GetType().Name}");
+            Console.WriteLine($"Flag change stays queued: {ex.GetType().Name}");
             if (change != null)
             {
                 await TryRecordFailureAsync(change, ex is MailServerException server ? server.Kind.ToString() : ex.GetType().Name);
@@ -119,7 +119,7 @@ public sealed class MailFlagService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Console.WriteLine($"  Queued flag change for UID {change.ImapUid} failed: {ex.GetType().Name}");
+                Console.WriteLine($"  Queued flag change failed: {ex.GetType().Name}");
                 await TryRecordFailureAsync(change, ex is MailServerException server ? server.Kind.ToString() : ex.GetType().Name);
                 remaining++;
             }

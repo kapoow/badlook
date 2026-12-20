@@ -21,10 +21,11 @@ public sealed class SendStateTests
     {
         var (_, owner) = await OpenAsync();
         var draft = AddComposer(owner, "Plans");
-        _sender.OnSend = _ => throw new SubmissionUncertainException(new IOException());
+        _sender.OnSend = _ => throw new SubmissionUncertainException(new IOException("R14-marker@example.invalid"));
 
         await owner.SendDraftAsync(draft);
         Assert.NotNull(draft.SendMessageId);
+        Assert.DoesNotContain("R14-marker", draft.Error);
 
         // Started again: the draft comes back saying it may have gone out, and asks before sending again
         var (_, restarted) = await OpenAsync();
@@ -87,12 +88,13 @@ public sealed class SendStateTests
         _sender.OnSend = _ =>
         {
             draft.Subject = "Plans, fixed";
-            throw new IOException("rejected");
+            throw new IOException("rejected https://example.invalid/R14-marker");
         };
 
         await owner.SendDraftAsync(draft);
 
         Assert.Null(draft.SendMessageId);
+        Assert.DoesNotContain("R14-marker", draft.Error);
         Assert.Null((await db.Drafts.GetAsync(draft.DraftId))!.SendMessageId);
         await WaitUntilAsync(async () => (await db.Drafts.GetAsync(draft.DraftId))!.Subject == "Plans, fixed");
     }

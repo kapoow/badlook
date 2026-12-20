@@ -226,11 +226,14 @@ public sealed class MailSyncService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                counters.FolderFailures.Add($"{account.DisplayName} / {localFolder.Name}");
+                counters.FolderFailures.Add(FailureLabel(localFolder));
                 Console.WriteLine($"✗ Failed to sync folder: {ex.GetType().Name}");
             }
         }
     }
+
+    private static string FailureLabel(MailFolder folder) =>
+        folder.EffectiveRole == MailFolderRole.Unknown ? "other folders" : folder.EffectiveRole.ToString();
 
     private async Task SyncFolderMessagesAsync(
         MailAccount account,
@@ -358,7 +361,7 @@ public sealed class MailSyncService
         }
 
         if (downloaded != uidsToSync.Count)
-            counters.FolderFailures.Add($"{account.DisplayName} / {localFolder.Name}");
+            counters.FolderFailures.Add(FailureLabel(localFolder));
         return downloaded;
     }
 }
