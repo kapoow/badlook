@@ -327,6 +327,8 @@ internal sealed class FakeMailServer : IMailServerConnector
         {
             CheckGeneration(folderFullName, expectedValidity);
             if (!server.SupportsUidPlus) throw new NotSupportedException();
+            if (folderFullName == FakeDraftsFolder.FullName)
+                return Task.FromResult(server.Drafts.Messages.Remove(uid));
             var found = server.Inbox.Messages.ContainsKey(uid);
             server.Inbox.Delete(uid);
             server.DeletedForGood.Add(uid);
@@ -356,31 +358,12 @@ internal sealed class FakeMailServer : IMailServerConnector
             if (server.AfterDraftAppend is { } afterAppend)
                 await afterAppend();
             var removed = drafts.Values
-                .Where(draft => draft.Uid != uid && (draft.DraftId == draftId || draft.Uid == replacesUid))
+                .Where(draft => draft.Uid != uid && draft.Uid == replacesUid)
                 .Select(draft => draft.Uid)
                 .ToList();
             removed.ForEach(old => drafts.Remove(old));
 
-            return new DraftSaveResult(server.SupportsUidPlus ? uid : null, removed);
-        }
-
-        public Task<IReadOnlyList<uint>> DeleteDraftAsync(
-            string folderFullName, uint expectedValidity,
-            Guid draftId,
-            uint? uid,
-            CancellationToken cancellationToken = default)
-        {
-            CheckGeneration(folderFullName, expectedValidity);
-            if (!server.SupportsUidPlus)
-                throw new NotSupportedException("No targeted cleanup");
-            var drafts = server.Drafts.Messages;
-            var removed = drafts.Values
-                .Where(draft => draft.DraftId == draftId || draft.Uid == uid)
-                .Select(draft => draft.Uid)
-                .ToList();
-            removed.ForEach(old => drafts.Remove(old));
-
-            return Task.FromResult<IReadOnlyList<uint>>(removed);
+            return new DraftSaveResult(uid, removed);
         }
 
         private static RemoteMailMessage ToRemoteDraft(FakeDraft draft)

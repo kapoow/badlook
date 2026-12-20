@@ -193,12 +193,6 @@ public partial class MainWindowViewModel
         if (selected is not { IsDraft: true } || service == null)
             return;
 
-        if (selected.DraftId is { } openId && Composers.FirstOrDefault(composer => composer.DraftId == openId) is { } open)
-        {
-            SetDraftMinimized(open, false);
-            return;
-        }
-
         // All of it or nothing: a draft opened without its attachments would lose them at the next save
         OpenedDraft? opened = null;
         var read = await RunDraftStoreAsync(async () =>
@@ -214,7 +208,10 @@ public partial class MainWindowViewModel
             return;
         }
 
-        await OpenStoredDraftAsync(opened.Draft, opened.Attachments, minimized: false);
+        if (Composers.FirstOrDefault(composer => composer.DraftId == opened.Draft.Id) is { } open)
+            SetDraftMinimized(open, false);
+        else
+            await OpenStoredDraftAsync(opened.Draft, opened.Attachments, minimized: false);
     }
 
     /// <summary>
@@ -345,14 +342,23 @@ public partial class MainWindowViewModel
     /// Drafts that so far only exist on this computer, shown in the Drafts folder in place of
     /// any older server copy.
     /// </summary>
-    private static List<MessageListItemViewModel> MergeLocalDrafts(
+    internal static List<MessageListItemViewModel> MergeLocalDrafts(
         IEnumerable<MessageListItemViewModel> serverItems,
         IReadOnlyList<Draft> localDrafts,
         Func<Draft, MessageListItemViewModel> toItem)
     {
-        var localIds = localDrafts.Select(draft => draft.Id).ToHashSet();
-        return localDrafts.Select(toItem)
-            .Concat(serverItems.Where(item => item.DraftId is not { } id || !localIds.Contains(id)))
+        var sources = localDrafts
+            .Where(d => d.ReplacesFolderId != null && d.ReplacesUid != null && d.ReplacesUidValidity != 0)
+            .Select(d => (d.ReplacesFolderId!.Value, d.ReplacesUid!.Value, d.ReplacesUidValidity))
+            .ToHashSet();
+        var visible = localDrafts.Select(toItem)
+            .Concat(serverItems.Where(item => !sources.Contains((item.FolderId, item.ImapUid, item.UidValidity))))
             .ToList();
+        var competing = visible.Where(item => item.DraftId != null)
+            .GroupBy(item => item.DraftId).Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToHashSet();
+        return visible.Select(item => competing.Contains(item.DraftId)
+            ? item with { PreviewText = "Multiple versions. " + item.PreviewText }
+            : item).ToList();
     }
 }

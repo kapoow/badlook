@@ -48,7 +48,7 @@ public sealed class SqliteDraftRepositoryTests
     }
 
     [Fact]
-    public async Task MarkUploaded_ClearsPendingAndReplacedMessage()
+    public async Task MarkUploaded_RecordsNewPredecessorAndClearsPending()
     {
         var (database, account, folder) = await CreateDatabaseAsync();
         var id = Guid.NewGuid();
@@ -57,12 +57,15 @@ public sealed class SqliteDraftRepositoryTests
             IsOpen: true, Revision: 1, UploadedRevision: 0, UploadedFolderId: null,
             ReplacesFolderId: folder.Id, ReplacesUid: 7, IsDeleted: false, DateTimeOffset.UtcNow));
 
-        await database.Drafts.MarkUploadedAsync(id, 1, folder.Id);
+        await database.Drafts.MarkUploadedAsync(id, 1, folder.Id, 9, 2);
 
         var draft = (await database.Drafts.GetAsync(id))!;
         Assert.False(draft.NeedsUpload);
         Assert.Equal(folder.Id, draft.UploadedFolderId);
-        Assert.Null(draft.ReplacesUid);
+        Assert.Equal(9u, draft.ReplacesUid);
+        Assert.Equal(2u, draft.ReplacesUidValidity);
+        Assert.Equal(id, (await database.Drafts.GetBySourceAsync(folder.Id, 9, 2))!.Id);
+        Assert.Null(await database.Drafts.GetBySourceAsync(folder.Id, 9, 1));
         Assert.Empty(await database.Drafts.ListPendingByAccountAsync(account.Id));
     }
 

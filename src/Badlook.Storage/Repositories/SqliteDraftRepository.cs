@@ -22,6 +22,20 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
         return drafts.FirstOrDefault();
     }
 
+    public async Task<Draft?> GetBySourceAsync(Guid folderId, uint uid, uint validity, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = SelectSql + """
+             WHERE replaces_folder_id = $folder AND replaces_uid = $uid AND replaces_uid_validity = $validity
+             LIMIT 1;
+            """;
+        AddParameter(command, "$folder", ToSqliteId(folderId));
+        AddParameter(command, "$uid", (long)uid);
+        AddParameter(command, "$validity", (long)validity);
+        return (await ReadDraftsAsync(command, cancellationToken)).FirstOrDefault();
+    }
+
     public async Task<IReadOnlyList<Draft>> ListOpenAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -247,20 +261,22 @@ public sealed class SqliteDraftRepository : SqliteRepositoryBase, IDraftReposito
             cancellationToken);
     }
 
-    public Task MarkUploadedAsync(Guid id, int revision, Guid folderId, CancellationToken cancellationToken = default)
+    public Task MarkUploadedAsync(Guid id, int revision, Guid folderId, uint uid, uint validity, CancellationToken cancellationToken = default)
     {
         return ExecuteAsync(
             """
             UPDATE drafts
             SET uploaded_revision = MAX(uploaded_revision, $revision),
                 uploaded_folder_id = $folder_id,
-                replaces_folder_id = NULL,
-                replaces_uid = NULL, replaces_uid_validity = 0
+                replaces_folder_id = $folder_id,
+                replaces_uid = $uid, replaces_uid_validity = $validity
             WHERE id = $id;
             """,
             id,
             command =>
             {
+                AddParameter(command, "$uid", (long)uid);
+                AddParameter(command, "$validity", (long)validity);
                 AddParameter(command, "$revision", revision);
                 AddParameter(command, "$folder_id", ToSqliteId(folderId));
             },

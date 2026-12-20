@@ -9,8 +9,8 @@ namespace Badlook.Core.Mail;
 /// <param name="SourceKey">Identifies a reply/forward of a specific message, so it is not opened twice.</param>
 /// <param name="IsOpen">Shown in a composer; reopened when the app starts.</param>
 /// <param name="UploadedFolderId">The Drafts folder holding the server copy, if any.</param>
-/// <param name="ReplacesFolderId">With <paramref name="ReplacesUid"/>: a draft from another mail program
-/// that this one continues, removed from the server once this draft is uploaded or discarded.</param>
+/// <param name="ReplacesFolderId">Together with ReplacesUid and ReplacesUidValidity, identifies the only
+/// server copy that may be replaced or discarded. Older local drafts may lack this identity.</param>
 /// <param name="IsDeleted">Sent or discarded; the row stays until the server copy is removed.</param>
 /// <param name="Body">The message as plain text; with <paramref name="BodyHtml"/>, the plain-text version of it.</param>
 /// <param name="BodyHtml">The message as the editor's HTML; null for drafts written before HTML compose.</param>
@@ -40,7 +40,7 @@ public sealed record Draft(
     string? SendMessageId = null)
 {
     /// <summary>
-    /// Header that tags every server copy of a draft with its id, so older copies can be found and replaced.
+    /// Logical draft id. Concurrent versions can share it, so it never authorizes deletion.
     /// </summary>
     public const string ServerHeader = "X-Badlook-Draft-Id";
 

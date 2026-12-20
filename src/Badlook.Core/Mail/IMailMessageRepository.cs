@@ -7,11 +7,6 @@ public interface IMailMessageRepository
 
     Task<MailMessage?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// The newest copy of Badlook draft <paramref name="draftId"/> stored for <paramref name="folderId"/>, or null.
-    /// </summary>
-    Task<MailMessage?> GetDraftCopyAsync(Guid folderId, Guid draftId, CancellationToken cancellationToken = default);
-
     Task<MailMessage?> GetByImapUidAsync(
         Guid accountId,
         Guid folderId,

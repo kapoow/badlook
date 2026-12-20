@@ -4,6 +4,8 @@ public interface IDraftRepository
 {
     Task<Draft?> GetAsync(Guid id, CancellationToken cancellationToken = default);
 
+    Task<Draft?> GetBySourceAsync(Guid folderId, uint uid, uint validity, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<Draft>> ListOpenAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -35,7 +37,7 @@ public interface IDraftRepository
     /// Records that the server has <paramref name="revision"/> in <paramref name="folderId"/>.
     /// A draft it replaced is gone from the server by then.
     /// </summary>
-    Task MarkUploadedAsync(Guid id, int revision, Guid folderId, CancellationToken cancellationToken = default);
+    Task MarkUploadedAsync(Guid id, int revision, Guid folderId, uint uid, uint validity, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Records that the draft is being sent under <paramref name="messageId"/>, or (null) that it wasn't sent.

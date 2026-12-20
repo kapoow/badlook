@@ -114,14 +114,15 @@ public sealed class MailDraftService
         if (message == null || message.Download != MessageDownload.Complete)
             return null;
 
-        if (message.DraftId is { } draftId && await _draftRepository.GetAsync(draftId, cancellationToken) is { } local)
-        {
+        var local = await _draftRepository.GetBySourceAsync(message.FolderId, message.ImapUid, message.UidValidity, cancellationToken);
+        if (local != null)
             return await ReopenAsync(local.Id, cancellationToken);
-        }
 
-        var isOurs = message.DraftId != null;
+        // A competing edit may share the header with an entirely different local working copy.
+        var id = message.DraftId is { } tag && await _draftRepository.GetAsync(tag, cancellationToken) == null
+            ? tag : Guid.NewGuid();
         var draft = new Draft(
-            message.DraftId ?? Guid.NewGuid(),
+            id,
             message.AccountId,
             EmailAddressList.Format(message.To),
             EmailAddressList.Format(message.Cc),
@@ -134,13 +135,13 @@ public sealed class MailDraftService
             IsOpen: true,
             Revision: 0,
             UploadedRevision: 0,
-            UploadedFolderId: isOurs ? message.FolderId : null,
-            ReplacesFolderId: isOurs ? null : message.FolderId,
-            ReplacesUid: isOurs ? null : message.ImapUid,
+            UploadedFolderId: message.FolderId,
+            ReplacesFolderId: message.FolderId,
+            ReplacesUid: message.ImapUid,
             IsDeleted: false,
             DateTimeOffset.UtcNow,
             string.IsNullOrWhiteSpace(message.BodyHtml) ? null : MailHtml.ExtractBody(message.BodyHtml),
-            ReplacesUidValidity: isOurs ? 0 : message.UidValidity);
+            ReplacesUidValidity: message.UidValidity);
 
         // The server copy's attachments carry over; throws if they can't be fetched (offline)
         var attachments = message.HasAttachments && _attachmentService != null
@@ -178,23 +179,35 @@ public sealed class MailDraftService
     /// </summary>
     private async Task<bool> ServerCopyHoldsAllAsync(Draft draft, CancellationToken cancellationToken)
     {
-        if (draft.NeedsUpload || draft.UploadedFolderId is not { } folderId || draft.Subject != draft.Subject.Trim()
-            || draft.SendMessageId != null)
+        if (draft.NeedsUpload || draft.AccountId is not { } accountId || draft.ReplacesFolderId is not { } folderId
+            || draft.ReplacesUid is not { } uid || draft.ReplacesUidValidity == 0 || draft.SendMessageId != null)
             return false;
 
-        foreach (var field in new[] { draft.To, draft.Cc, draft.Bcc })
+        var state = await _folderRepository.GetSyncStateAsync(folderId, cancellationToken);
+        if (state?.UidValidity != draft.ReplacesUidValidity)
+            return false;
+
+        var copy = await _messageRepository.GetByImapUidAsync(accountId, folderId, uid, cancellationToken);
+        if (copy is not { Download: MessageDownload.Complete } || copy.UidValidity != draft.ReplacesUidValidity)
+            return false;
+
+        // Unedited fields came straight from this immutable message, even without a Badlook header.
+        if (draft.Revision != 0)
         {
-            if (!EmailAddressList.TryParse(field, out _, out _))
+            if (draft.Subject != draft.Subject.Trim() || copy.Subject != draft.Subject)
+                return false;
+
+            foreach (var field in new[] { draft.To, draft.Cc, draft.Bcc })
+            {
+                if (!EmailAddressList.TryParse(field, out _, out _))
+                    return false;
+            }
+
+            if (EmailAddressList.Format(copy.To) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.To))
+                || EmailAddressList.Format(copy.Cc) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.Cc))
+                || EmailAddressList.Format(copy.Bcc) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.Bcc)))
                 return false;
         }
-
-        var copy = await _messageRepository.GetDraftCopyAsync(folderId, draft.Id, cancellationToken);
-        if (copy is not { Download: MessageDownload.Complete }
-            || copy.Subject != draft.Subject
-            || EmailAddressList.Format(copy.To) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.To))
-            || EmailAddressList.Format(copy.Cc) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.Cc))
-            || EmailAddressList.Format(copy.Bcc) != EmailAddressList.Format(EmailAddressList.ParseValid(draft.Bcc)))
-            return false;
 
         var local = await _draftRepository.ListAttachmentsAsync(draft.Id, cancellationToken);
         var stored = _attachmentService == null ? [] : await _attachmentService.ListStoredAsync(copy.Id, cancellationToken);
@@ -212,7 +225,7 @@ public sealed class MailDraftService
     /// <summary>
     /// Deletes the draft (discarded, or sent). Its server copy is removed by <see cref="TryPushAsync"/> or the next sync.
     /// A draft with an account is kept marked deleted until then even without a known copy: an upload may be
-    /// under way, and its copy is found by the draft's tag.
+    /// under way, and its confirmed UID will be recorded on the deleted row.
     /// </summary>
     public async Task DiscardAsync(Guid id, CancellationToken cancellationToken = default)
     {
@@ -304,24 +317,8 @@ public sealed class MailDraftService
     {
         if (draft.IsDeleted)
         {
-            if (draft.UploadedFolderId is { } uploadedFolder)
-            {
-                var replacedHere = draft.ReplacesFolderId == uploadedFolder ? draft.ReplacesUid : null;
-                await RemoveFromServerAsync(uploadedFolder, draft, replacedHere, connections, cancellationToken);
-            }
-
-            if (draft.ReplacesFolderId is { } replacedFolder && replacedFolder != draft.UploadedFolderId)
-            {
-                await RemoveFromServerAsync(replacedFolder, draft, draft.ReplacesUid, connections, cancellationToken);
-            }
-
-            // Discarded before an upload was known to have finished: look for a copy by its tag
-            if (!draft.HasServerCopy && draft.AccountId is { } accountId
-                && await _folderRepository.GetByRoleAsync(accountId, MailFolderRole.Drafts, cancellationToken) is { } drafts
-                && await _folderRepository.GetSyncStateAsync(drafts.Id, cancellationToken) is { UidValidity: > 0 })
-            {
-                await RemoveFromServerAsync(drafts.Id, draft, null, connections, cancellationToken);
-            }
+            if (draft.ReplacesFolderId is { } source && draft.ReplacesUid is { } uid)
+                await RemoveFromServerAsync(source, draft, uid, connections, cancellationToken);
 
             await _draftRepository.DeleteAsync(draft.Id, cancellationToken);
             return true;
@@ -346,16 +343,8 @@ public sealed class MailDraftService
 
         var validity = await ExpectedValidityAsync(folder, draft, cancellationToken);
 
-        // The sender changed to another account: its old copies go
-        if (draft.UploadedFolderId is { } oldFolder && oldFolder != folder.Id)
-        {
-            await RemoveFromServerAsync(oldFolder, draft, null, connections, cancellationToken);
-        }
-
-        if (draft.ReplacesFolderId is { } otherFolder && otherFolder != folder.Id)
-        {
-            await RemoveFromServerAsync(otherFolder, draft, draft.ReplacesUid, connections, cancellationToken);
-        }
+        if (draft.ReplacesFolderId is { } otherFolder && otherFolder != folder.Id && draft.ReplacesUid is { } oldUid)
+            await RemoveFromServerAsync(otherFolder, draft, oldUid, connections, cancellationToken);
 
         // Text and attachments of one revision: a save in between bumps the revision, so read again then
         var attachments = await _draftRepository.ListAttachmentsAsync(draft.Id, cancellationToken);
@@ -370,8 +359,9 @@ public sealed class MailDraftService
             draft.ReplacesFolderId == folder.Id ? draft.ReplacesUid : null,
             cancellationToken);
 
+        // Record the confirmed predecessor before fetching the mirror, which can fail independently.
+        await _draftRepository.MarkUploadedAsync(draft.Id, draft.Revision, folder.Id, result.Uid, validity, cancellationToken);
         await UpdateLocalCopyAsync(account, folder, validity, connection, result, cancellationToken);
-        await _draftRepository.MarkUploadedAsync(draft.Id, draft.Revision, folder.Id, cancellationToken);
         Console.WriteLine("Saved draft to the folder of the account");
 
         // A closed draft lives on in the Drafts folder once the server has all of it
@@ -397,7 +387,7 @@ public sealed class MailDraftService
     private async Task RemoveFromServerAsync(
         Guid folderId,
         Draft draft,
-        uint? uid,
+        uint uid,
         ConnectionCache connections,
         CancellationToken cancellationToken)
     {
@@ -410,8 +400,8 @@ public sealed class MailDraftService
                          ?? throw new InvalidOperationException($"No credentials configured for {account.EmailAddress.Address}.");
 
         var validity = await ExpectedValidityAsync(folder, draft, cancellationToken);
-        var removed = await connection.DeleteDraftAsync(folder.FullName, validity, draft.Id, uid, cancellationToken);
-        await _messageRepository.DeleteByUidsAsync(folder.Id, removed, cancellationToken);
+        await connection.DeleteMessageAsync(folder.FullName, validity, uid, cancellationToken);
+        await _messageRepository.DeleteByUidsAsync(folder.Id, [uid], cancellationToken);
     }
 
     /// <summary>
@@ -427,10 +417,7 @@ public sealed class MailDraftService
     {
         await _messageRepository.DeleteByUidsAsync(folder.Id, result.RemovedUids, cancellationToken);
 
-        if (result.Uid is not { } uid)
-            return;
-
-        await foreach (var remote in connection.FetchMessagesAsync(folder.FullName, validity, [uid], cancellationToken))
+        await foreach (var remote in connection.FetchMessagesAsync(folder.FullName, validity, [result.Uid], cancellationToken))
         {
             var message = RemoteMessageMapping.ToLocal(remote, account.Id, folder.Id) with { UidValidity = validity };
             await _messageRepository.UpsertAsync(message, cancellationToken);

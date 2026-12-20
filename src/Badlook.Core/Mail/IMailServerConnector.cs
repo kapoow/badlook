@@ -69,7 +69,7 @@ public interface IMailServerConnection : IAsyncDisposable
 
     /// <summary>
     /// Stores the draft in the folder (marked as a read draft and tagged with <paramref name="draftId"/>),
-    /// then removes older copies of the same draft and the message <paramref name="replacesUid"/>.
+    /// then removes only the known predecessor <paramref name="replacesUid"/>.
     /// </summary>
     Task<DraftSaveResult> SaveDraftAsync(
         string folderFullName, uint expectedValidity,
@@ -97,18 +97,8 @@ public interface IMailServerConnection : IAsyncDisposable
     /// server supports that), or returns the existing one with that name.
     /// </summary>
     Task<RemoteMailFolder> CreateFolderAsync(string name, MailFolderRole role, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Removes every copy of the draft from the folder, and the message <paramref name="uid"/>.
-    /// Returns the UIDs removed.
-    /// </summary>
-    Task<IReadOnlyList<uint>> DeleteDraftAsync(
-        string folderFullName, uint expectedValidity,
-        Guid draftId,
-        uint? uid,
-        CancellationToken cancellationToken = default);
 }
 
-/// <param name="Uid">The new copy's UID, when the server reports it (UIDPLUS).</param>
+/// <param name="Uid">The new copy's UID, confirmed by UIDPLUS.</param>
 /// <param name="RemovedUids">Older copies removed from the folder.</param>
-public sealed record DraftSaveResult(uint? Uid, IReadOnlyList<uint> RemovedUids);
+public sealed record DraftSaveResult(uint Uid, IReadOnlyList<uint> RemovedUids);

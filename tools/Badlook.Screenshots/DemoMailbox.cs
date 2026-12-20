@@ -52,6 +52,18 @@ internal static class DemoMailbox
                     [new AttachmentData(Guid.NewGuid(), "Island route.pdf", "application/pdf", new byte[248_000])]);
         }
 
+        // Two editors continued the same draft independently in the shared mailbox.
+        var drafts = (await db.Folders.GetByRoleAsync(studio.Id, MailFolderRole.Drafts))!;
+        await db.Folders.SetSyncStateAsync(drafts.Id, new(1, null));
+        var tag = Guid.NewGuid();
+        foreach (var body in new[] { "I can pick up the prints on Friday.", "Could you bring the prints to the pier?" })
+        {
+            await db.Messages.AddAsync(new MailMessage(Guid.NewGuid(), studio.Id, drafts.Id, ++uid,
+                $"<draft-{uid}@example.org>", "Re: Saturday on the island", studio.Address, date.AddMinutes(uid),
+                true, false, false, body, body, null, To: [new EmailAddress("mira@example.org", "Mira Chen")],
+                DraftId: tag, UidValidity: 1));
+        }
+
         async Task<(Guid Id, Guid Inbox, EmailAddress Address)> AddAccount(string name, string user)
         {
             var id = Guid.NewGuid();

@@ -393,7 +393,6 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
             CheckGeneration(imapFolder.UidValidity, expectedValidity);
             // Without targeted cleanup, keep the draft local instead of appending on every retry.
             RequireTargetedExpunge(_client.Capabilities.Contains(ImapCapability.UidPlus));
-            var copies = await FindDraftCopiesAsync(imapFolder, draftId, cancellationToken);
             using var mimeMessage = MimeMessageMapper.ToDraftMimeMessage(message, draftId);
             var request = new AppendRequest(mimeMessage, MessageFlags.Draft | MessageFlags.Seen);
             var newUid = await imapFolder.AppendAsync(request, cancellationToken);
@@ -401,12 +400,8 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
             if (newUid is not { } appended || appended.Validity != expectedValidity)
                 throw new InvalidOperationException("Draft append was not confirmed in this folder.");
             var keep = appended.Id;
-            var remove = copies.Where(uid => uid != keep).ToList();
-            if (replacesUid is { } replaced && replaced != keep && !remove.Contains(replaced))
-            {
-                remove.Add(replaced);
-            }
-
+            // Other clients can have appended independent edits with the same draft header.
+            uint[] remove = replacesUid is { } previous && previous != keep ? [previous] : [];
             await DeleteUidsAsync(imapFolder, remove, cancellationToken);
             return new DraftSaveResult(keep, remove);
         }
@@ -414,43 +409,6 @@ internal sealed class ImapMailServerConnection : IMailServerConnection
         {
             await imapFolder.CloseAsync(false, cancellationToken);
         }
-    }
-
-    public async Task<IReadOnlyList<uint>> DeleteDraftAsync(
-        string folderFullName, uint expectedValidity,
-        Guid draftId,
-        uint? uid,
-        CancellationToken cancellationToken = default)
-    {
-        var imapFolder = await GetFolderAsync(folderFullName, cancellationToken);
-        await imapFolder.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
-        try
-        {
-            CheckGeneration(imapFolder.UidValidity, expectedValidity);
-            var remove = await FindDraftCopiesAsync(imapFolder, draftId, cancellationToken);
-            if (uid is { } extra && !remove.Contains(extra))
-            {
-                remove.Add(extra);
-            }
-
-            await DeleteUidsAsync(imapFolder, remove, cancellationToken);
-            return remove;
-        }
-        finally
-        {
-            await imapFolder.CloseAsync(false, cancellationToken);
-        }
-    }
-
-    private static async Task<List<uint>> FindDraftCopiesAsync(
-        ImapMailFolder imapFolder,
-        Guid draftId,
-        CancellationToken cancellationToken)
-    {
-        var uids = await imapFolder.SearchAsync(
-            SearchQuery.HeaderContains(Draft.ServerHeader, draftId.ToString("D")),
-            cancellationToken);
-        return uids.Select(uid => uid.Id).ToList();
     }
 
     private async Task DeleteUidsAsync(ImapMailFolder imapFolder, IReadOnlyList<uint> uids, CancellationToken cancellationToken)

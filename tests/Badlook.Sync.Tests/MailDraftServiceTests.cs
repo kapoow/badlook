@@ -139,7 +139,7 @@ public sealed class MailDraftServiceTests
         var large = Guid.NewGuid();
         await service.SaveAsync(Content(large));
         Assert.True(await service.TryPushAsync(large));
-        var copy = (await _database.Messages.GetDraftCopyAsync(_draftsFolder.Id, large))!;
+        var copy = Assert.Single(await ListLocalDraftsFolderAsync(), m => m.DraftId == large);
         await _database.Messages.UpsertAsync(copy with { Download = MessageDownload.Deferred });
         await service.CloseAsync(large);
         Assert.NotNull(await _database.Drafts.GetAsync(large));
@@ -148,7 +148,7 @@ public sealed class MailDraftServiceTests
         var removed = Guid.NewGuid();
         await service.SaveAsync(Content(removed));
         Assert.True(await service.TryPushAsync(removed));
-        await _database.Messages.DeleteAsync((await _database.Messages.GetDraftCopyAsync(_draftsFolder.Id, removed))!.Id);
+        await _database.Messages.DeleteAsync(Assert.Single(await ListLocalDraftsFolderAsync(), m => m.DraftId == removed).Id);
         await service.CloseAsync(removed);
         Assert.NotNull(await _database.Drafts.GetAsync(removed));
 
@@ -227,6 +227,148 @@ public sealed class MailDraftServiceTests
         Assert.True(await service.TryPushAsync(id));
         Assert.Empty(_server.Drafts.Messages);
         Assert.Null(await _database.Drafts.GetAsync(id));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SharedDraft_StaleClientCannotRemoveAnotherClientsEdit(bool discard)
+    {
+        await InitializeAsync();
+        var first = CreateService();
+        var id = Guid.NewGuid();
+        var uid = _server.Drafts.Add(id, Outgoing("Original"));
+        var original = await AddLocalCopyAsync(uid, id);
+        await first.OpenFromMessageAsync(original.Id);
+        var edit = Content(id, "Office");
+
+        // A second installation has its own SQLite database and the same IMAP mailbox.
+        await InitializeAsync();
+        var second = CreateService();
+        var stale = await AddLocalCopyAsync(uid, id);
+        await second.OpenFromMessageAsync(stale.Id);
+        await first.SaveAsync(edit);
+        Assert.True(await first.TryPushAsync(id));
+        await first.CloseAsync(id);
+
+        if (discard)
+            await second.DiscardAsync(id);
+        else
+            await second.SaveAsync(Content(id, "Home"));
+        Assert.True(await second.TryPushAsync(id));
+        var office = Assert.Single(_server.Drafts.Messages.Values, d => d.Message.Subject == "Office");
+        if (discard)
+        {
+            Assert.Single(_server.Drafts.Messages);
+            return;
+        }
+
+        Assert.Equal(2, _server.Drafts.Messages.Count);
+        var competing = await AddLocalCopyAsync(office.Uid, id);
+        var opened = (await second.OpenFromMessageAsync(competing.Id))!.Draft;
+        Assert.Equal("Office", opened.Subject);
+        Assert.NotEqual(id, opened.Id);
+        await second.SaveAsync(Content(opened.Id, "Office update"));
+        Assert.True(await second.TryPushAsync(opened.Id));
+        Assert.Equal(["Home", "Office update"], _server.Drafts.Messages.Values.Select(d => d.Message.Subject).Order());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SharedDraft_OverlappingAppendsKeepBothCopies(bool firstStarts)
+    {
+        await InitializeAsync();
+        var first = CreateService();
+        var id = Guid.NewGuid();
+        var uid = _server.Drafts.Add(id, Outgoing("Base"));
+        await first.OpenFromMessageAsync((await AddLocalCopyAsync(uid, id)).Id);
+        await first.SaveAsync(Content(id, "First"));
+
+        await InitializeAsync();
+        var second = CreateService();
+        await second.OpenFromMessageAsync((await AddLocalCopyAsync(uid, id)).Id);
+        await second.SaveAsync(Content(id, "Second"));
+        var outer = firstStarts ? first : second;
+        var inner = firstStarts ? second : first;
+        _server.AfterDraftAppend = async () =>
+        {
+            _server.AfterDraftAppend = null;
+            Assert.True(await inner.TryPushAsync(id));
+        };
+        Assert.True(await outer.TryPushAsync(id));
+        Assert.Equal(["First", "Second"], _server.Drafts.Messages.Values.Select(d => d.Message.Subject).Order());
+
+        await first.DiscardAsync(id);
+        Assert.True(await first.TryPushAsync(id));
+        Assert.Equal("Second", Assert.Single(_server.Drafts.Messages.Values).Message.Subject);
+    }
+
+    [Fact]
+    public async Task LostAppendReply_RetryLeavesUnconfirmedCopyAlone()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        await service.SaveAsync(Content(id, "First"));
+        _server.AfterDraftAppend = () => throw new IOException("Reply lost");
+        Assert.False(await service.TryPushAsync(id));
+        _server.AfterDraftAppend = null;
+        await service.SaveAsync(Content(id, "Second"));
+        Assert.True(await service.TryPushAsync(id));
+        await service.DiscardAsync(id);
+        Assert.True(await service.TryPushAsync(id));
+        Assert.Equal("First", Assert.Single(_server.Drafts.Messages.Values).Message.Subject);
+    }
+
+    [Fact]
+    public async Task LegacyDraft_WithoutRecordedUidDoesNotOwnMatchingServerCopies()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var id = Guid.NewGuid();
+        var uid = _server.Drafts.Add(id, Outgoing("Office"));
+        await AddLocalCopyAsync(uid, id);
+        await _database.Drafts.AddAsync(new Draft(id, _account.Id, "", "", "", "Local", "Text", null, [], null,
+            true, 1, 1, _draftsFolder.Id, null, null, false, DateTimeOffset.UtcNow));
+        await service.CloseAsync(id);
+        Assert.Single(await service.ListLocalOnlyAsync(_account.Id));
+        await service.DiscardAsync(id);
+        Assert.True(await service.TryPushAsync(id));
+        Assert.Equal(uid, Assert.Single(_server.Drafts.Messages.Values).Uid);
+    }
+
+    [Fact]
+    public async Task ClosingUneditedDraft_AfterGenerationChangeKeepsLocalCopy()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var uid = _server.Drafts.Add(null, Outgoing("Original"));
+        var draft = (await service.OpenFromMessageAsync((await AddLocalCopyAsync(uid, null)).Id))!.Draft;
+        await _database.Folders.SetSyncStateAsync(_draftsFolder.Id, new(2, null));
+        await service.CloseAsync(draft.Id);
+        Assert.Equal(draft.Id, Assert.Single(await service.ListLocalOnlyAsync(_account.Id)).Id);
+        await service.DiscardAsync(draft.Id);
+        Assert.False(await service.TryPushAsync(draft.Id));
+        Assert.Single(_server.Drafts.Messages);
+    }
+
+    [Fact]
+    public async Task ForeignDraft_ReopeningAndClosingWithoutEditsLeavesOneCopy()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var uid = _server.Drafts.Add(null, Outgoing("Webmail draft"));
+        var message = await AddLocalCopyAsync(uid, null);
+        for (var i = 0; i < 3; i++)
+        {
+            var opened = (await service.OpenFromMessageAsync(message.Id))!.Draft;
+            Assert.Equal(opened.Id, (await service.OpenFromMessageAsync(message.Id))!.Draft.Id);
+            await service.CloseAsync(opened.Id);
+            Assert.Empty(await service.ListLocalOnlyAsync(_account.Id));
+            Assert.Empty(await service.ListOpenAsync());
+        }
+        Assert.Equal(uid, Assert.Single(_server.Drafts.Messages.Values).Uid);
     }
 
     [Fact]

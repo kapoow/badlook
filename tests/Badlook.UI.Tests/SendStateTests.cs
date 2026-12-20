@@ -98,6 +98,26 @@ public sealed class SendStateTests
     }
 
     [Fact]
+    public void DraftList_OnlyHidesTheExactSourceAndShowsCompetingEdits()
+    {
+        var folder = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var local = new Draft(id, Account.Id, "", "", "", "Local", "Text", null, [], null,
+            false, 1, 0, folder, folder, 7, false, DateTimeOffset.UtcNow, ReplacesUidValidity: 1);
+        var source = new MessageListItemViewModel(Guid.NewGuid(), "", "Base", "", "", "", "",
+            true, false, false, "", null, IsDraft: true, FolderId: folder, ImapUid: 7, UidValidity: 1);
+        var competing = source with { Id = Guid.NewGuid(), DraftId = id, ImapUid = 8, Subject = "Other" };
+        var reused = source with { Id = Guid.NewGuid(), UidValidity = 2 };
+        var items = MainWindowViewModel.MergeLocalDrafts([source, competing, reused], [local],
+            d => source with { Id = d.Id, DraftId = d.Id, IsLocalDraft = true, Subject = d.Subject });
+
+        Assert.Equal([id, competing.Id, reused.Id], items.Select(item => item.Id));
+        Assert.StartsWith("Multiple versions", items[0].PreviewText);
+        Assert.StartsWith("Multiple versions", items[1].PreviewText);
+        Assert.Empty(items[2].PreviewText);
+    }
+
+    [Fact]
     public async Task RemovingAccount_WarnsBeforeAutosaveAndClosesComposerOnlyOnConfirmation()
     {
         var (db, owner) = await OpenAsync();
