@@ -32,7 +32,8 @@ public sealed record PendingMessageMove(
     MailFolderRole TargetRole,
     int Attempts,
     string? LastError,
-    uint UidValidity = 0);
+    uint UidValidity = 0,
+    string Subject = "");
 
 /// <param name="Found">False if the message wasn't in the source folder any more (moved or deleted elsewhere).</param>
 /// <param name="NewUid">Its UID in the target folder, when the server reports it (UIDPLUS).</param>

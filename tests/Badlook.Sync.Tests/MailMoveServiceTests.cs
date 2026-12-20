@@ -11,6 +11,36 @@ public sealed class MailMoveServiceTests
     private MailAccount _account = null!;
 
     [Fact]
+    public async Task PausedMoveCanBeRedirectedOrCancelledWithoutApplyingStaleActions()
+    {
+        await InitializeAsync(withArchive: true);
+        var message = await InboxMessageAsync(1);
+        var service = CreateService();
+        await service.ArchiveAsync(message.Id);
+        for (var i = 0; i < PendingPushResult.AttemptLimit; i++)
+            await _database.PendingMoves.RecordFailureAsync((await _database.PendingMoves.GetAsync(message.Id))!, "offline");
+
+        _database = new LocalMailDatabase(_database.DatabasePath);
+        service = CreateService();
+        var paused = Assert.Single(await service.ListPendingAsync(_account.Id));
+        Assert.Equal(PendingPushResult.AttemptLimit, paused.Attempts);
+        Assert.Equal(message.Subject, paused.Subject);
+        Assert.False(await service.ReviseAsync(paused, await _database.Folders.GetByIdAsync(message.FolderId)));
+        var trash = await _database.Folders.GetByRoleAsync(_account.Id, MailFolderRole.Trash);
+        Assert.True(await service.ReviseAsync(paused, trash));
+        Assert.False(await service.ReviseAsync(paused, null));
+        Assert.False(await service.RetryAsync(paused));
+        await _database.PendingMoves.RecordFailureAsync(paused, "late failure");
+        var revised = Assert.Single(await service.ListPendingAsync(_account.Id));
+        Assert.Equal(trash!.Id, revised.TargetFolderId);
+        Assert.Equal(0, revised.Attempts);
+        Assert.Null(revised.LastError);
+        Assert.True(await service.ReviseAsync(revised, null));
+        Assert.Contains(await ListAsync(MailFolderRole.Inbox), item => item.Id == message.Id);
+        Assert.Empty(_server.Moved);
+    }
+
+    [Fact]
     public async Task Archive_HidesTheMessageAtOnceAndMovesItOnTheServer()
     {
         await InitializeAsync(withArchive: true);

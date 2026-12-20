@@ -33,19 +33,23 @@ var database = new LocalMailDatabase(databasePath);
 await database.InitializeAsync();
 
 var policy = ServerCertificatePolicy.AlsoTrusting(Path.Combine(testmailDirectory, "docker-data", "ssl", "cert.pem"));
+var store = SystemCredentialStore.ForCurrentPlatform(dataDirectory);
 var setup = new AccountSetupService(
-    database.Accounts, SystemCredentialStore.ForCurrentPlatform(), new ImapMailServerConnector(policy), new SmtpMailSender(policy));
+    database.Accounts, store, new ImapMailServerConnector(policy), new SmtpMailSender(policy));
 var existing = await setup.ListAsync();
 
 foreach (var (name, address) in new[] { ("Alice Test", "alice@badlook.test"), ("Bob Test", "bob@badlook.test") })
 {
-    if (existing.Any(account => account.EmailAddress.Address == address))
+    var previous = existing.FirstOrDefault(account => account.EmailAddress.Address == address);
+    if (previous != null && await setup.GetCredentialsAsync(previous) != null)
     {
         Console.WriteLine($"{address}: already added");
         continue;
     }
 
-    var account = new MailAccount(Guid.NewGuid(), name, new EmailAddress(address, name), "localhost", 3993, true, "localhost", 3465, true);
+    var account = new MailAccount(previous?.Id ?? Guid.NewGuid(), name, new EmailAddress(address, name), "localhost", 3993, true, "localhost", 3465, true);
+    if (previous != null && !previous.HasSameServers(account))
+        throw new InvalidOperationException($"Unexpected test server for {address}.");
     var credentials = new AccountCredentials(address, "badlook-test");
     var test = await setup.TestAsync(account, credentials);
     if (!test.Succeeded)
@@ -54,7 +58,10 @@ foreach (var (name, address) in new[] { ("Alice Test", "alice@badlook.test"), ("
         return 1;
     }
 
-    await setup.SaveAsync(account, credentials);
+    if (previous == null)
+        await setup.SaveAsync(account, credentials);
+    else
+        await store.SaveAsync(previous, credentials);
     Console.WriteLine($"{address}: added");
 }
 

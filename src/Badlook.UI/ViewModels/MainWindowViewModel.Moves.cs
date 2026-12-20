@@ -184,6 +184,8 @@ public partial class MainWindowViewModel
         {
             await ReloadAsync();
         }
+        else
+            StatusText = "Move waiting to sync. See pending changes.";
     }
 
     private void RemoveFromList(MessageListItemViewModel message)

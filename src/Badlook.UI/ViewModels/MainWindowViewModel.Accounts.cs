@@ -13,6 +13,8 @@ public partial class MainWindowViewModel
 {
     private AccountSetupService? _accountSetup;
 
+    internal AccountSetupService? AccountSetup => _accountSetup;
+
     public bool CanManageAccounts => _accountSetup != null;
 
     /// <summary>

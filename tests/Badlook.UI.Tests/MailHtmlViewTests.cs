@@ -33,6 +33,29 @@ public sealed class MailHtmlViewTests : IDisposable
         _ = ServeAsync();
     }
 
+    [Fact]
+    public async Task HoverShowsDestinationAndClearsWhenMessageChanges()
+    {
+        await Session.Dispatch(() =>
+        {
+            var view = new MailHtmlView { Html = "<a href='https://actual.example/path'>Different website</a>" };
+            var window = new Window { Width = 480, Height = 200, Content = view };
+            window.Show();
+            try
+            {
+                window.CaptureRenderedFrame();
+                window.MouseMove(new Point(18, 12));
+                Assert.Equal("https://actual.example/path", Assert.IsType<TextBlock>(ToolTip.GetTip(view)).Text);
+                view.Html = "<p>Other message</p>";
+                Assert.Null(ToolTip.GetTip(view));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }, CancellationToken.None);
+    }
+
     private string HostileMail => HostileMailWith($"""
         <iframe src="{_baseUrl}/frame"></iframe>
         <IFRAME SRC="{_baseUrl}/upper-frame"></IFRAME>

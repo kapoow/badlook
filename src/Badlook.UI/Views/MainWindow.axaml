@@ -119,6 +119,44 @@
                             <TextBlock Text="{Binding SyncButtonText}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
+                    <Button x:Name="QueueButton" DockPanel.Dock="Right" Classes="subtle" ToolTip.Tip="Pending changes" AutomationProperties.Name="Pending changes">
+                        <icons:MaterialIcon Kind="ClockOutline" Width="18" Height="18"/>
+                        <Button.Flyout>
+                            <Flyout Opened="Queue_Opened">
+                                <StackPanel Width="440" Spacing="8">
+                                    <TextBlock Text="{Binding QueueStatus}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <ScrollViewer MaxHeight="380" HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding PendingRows}" IsEnabled="{Binding !QueueBusy}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:PendingChangeRow">
+                                                    <StackPanel Spacing="4" Margin="0,6,12,10">
+                                                        <TextBlock Text="{Binding Subject}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Source}" TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding Details}" TextWrapping="Wrap"/>
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <Button Content="Retry" Command="{Binding Retry}"/>
+                                                            <Button Content="Cancel change" Command="{Binding Cancel}" IsVisible="{Binding CanCancel}"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanRetarget}">
+                                                            <ComboBox ItemsSource="{Binding Targets}" SelectedItem="{Binding Selected}"
+                                                                      Width="220" PlaceholderText="Choose another folder" AutomationProperties.Name="New destination">
+                                                                <ComboBox.ItemTemplate>
+                                                                    <DataTemplate x:DataType="vm:QueueTarget">
+                                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                                    </DataTemplate>
+                                                                </ComboBox.ItemTemplate>
+                                                            </ComboBox>
+                                                            <Button Content="Change destination" Command="{Binding Retarget}"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
                     <Button DockPanel.Dock="Right" Classes="subtle" IsVisible="{Binding HasConflicts}"
                             Content="{Binding ConflictLabel}" Foreground="{StaticResource ErrorBrush}">
                         <Button.Flyout>
@@ -188,7 +226,7 @@
                     </ListBox.Styles>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:FolderItemViewModel">
-                            <Panel>
+                            <Panel ToolTip.Tip="{Binding SyncHint}">
                                 <!-- Account heading -->
                                 <StackPanel Orientation="Horizontal"
                                             Spacing="7"
@@ -645,13 +683,9 @@
                                                 Command="{Binding CancelUnsubscribeCommand}"
                                                 IsVisible="{Binding IsConfirmingUnsubscribe}"/>
                                         <Button Classes="accent"
-                                                Content="Unsubscribe"
+                                                Content="Open website"
                                                 Command="{Binding ConfirmUnsubscribeCommand}"
                                                 IsVisible="{Binding IsConfirmingUnsubscribe}"/>
-                                        <Button Classes="subtle"
-                                                Content="Open unsubscribe page"
-                                                Command="{Binding OpenUnsubscribePageCommand}"
-                                                IsVisible="{Binding CanOpenUnsubscribePage}"/>
                                     </StackPanel>
                                     <icons:MaterialIcon DockPanel.Dock="Left"
                                                        Kind="BellOffOutline"

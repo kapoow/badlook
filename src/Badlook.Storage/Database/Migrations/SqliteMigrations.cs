@@ -47,6 +47,28 @@ public static class SqliteMigrations
         // The Message-Id a draft was being sent under, until the outcome is known
         new(16, "Draft send attempts", "ALTER TABLE drafts ADD COLUMN send_message_id TEXT NULL;"),
         new(17, "Folders missing on the server", "ALTER TABLE folders ADD COLUMN is_missing INTEGER NOT NULL DEFAULT 0;"),
+        new(18, "Folder sync times and pending login cleanup", """
+            ALTER TABLE folders ADD COLUMN last_sync INTEGER NULL;
+
+            CREATE TABLE pending_login_cleanup (
+                cleanup_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT, display_name TEXT, email_address TEXT, mailbox_id TEXT,
+                imap_host TEXT, imap_port INTEGER, imap_use_ssl INTEGER,
+                smtp_host TEXT, smtp_port INTEGER, smtp_use_ssl INTEGER
+            );
+
+            CREATE TRIGGER remember_old_login AFTER UPDATE ON accounts
+            WHEN OLD.normalized_email_address <> NEW.normalized_email_address
+              OR OLD.imap_host <> NEW.imap_host OR OLD.imap_port <> NEW.imap_port
+              OR OLD.imap_use_ssl <> NEW.imap_use_ssl OR OLD.smtp_host <> NEW.smtp_host
+              OR OLD.smtp_port <> NEW.smtp_port OR OLD.smtp_use_ssl <> NEW.smtp_use_ssl
+            BEGIN
+                INSERT INTO pending_login_cleanup VALUES (
+                    NULL, OLD.id, OLD.display_name, OLD.email_address, OLD.mailbox_id,
+                    OLD.imap_host, OLD.imap_port, OLD.imap_use_ssl,
+                    OLD.smtp_host, OLD.smtp_port, OLD.smtp_use_ssl);
+            END;
+            """),
     ];
 
     public static int LatestVersion => All[^1].Version;

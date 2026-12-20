@@ -2,7 +2,7 @@
 //
 // Usage: dotnet run --project tools/Badlook.Screenshots -- [--out <dir>] [--unread] [--demo] [state...]
 //   states: unified (default), folder, search, compose, reply, drafts, overflow, expanded, discard, draftsfolder, draftattachments, attachments, settings, removeaccount, account, accountfolders, welcome, actions,
-//           notices (remote images and mailing list), unsubscribe (its confirmation)
+//           notices (remote images and mailing list), unsubscribe (its confirmation), pending (queued changes)
 //   --demo    use fictional mail and default settings for shareable screenshots
 //   --unread  marks a few recent messages unread first, to show unread styling
 //
@@ -142,6 +142,18 @@ static void Render(string state, string databasePath, IAppSettingsStore settings
 
     switch (state)
     {
+        case "pending":
+        {
+            var message = viewModel.Messages.First();
+            viewModel.ArchiveCommand.Execute(message);
+            Settle(() => !viewModel.Messages.Contains(message));
+            var button = window.FindControl<Button>("QueueButton")!;
+            button.Flyout!.ShowAt(button);
+            Settle(() => viewModel.PendingRows.Count > 0);
+            if (!viewModel.PendingRows.Any(row => row.CanCancel))
+                throw new InvalidOperationException("Queued move missing from pending changes.");
+            break;
+        }
         case "unified":
             break;
         case "folder":
@@ -287,7 +299,8 @@ static void Render(string state, string databasePath, IAppSettingsStore settings
         {
             // The newest message with remote images, given a sample one-click list in this window only.
             // Images are never shown here: that would contact the senders' servers.
-            var newsletter = viewModel.Messages.FirstOrDefault(message => message.HasRemoteImages);
+            var newsletter = viewModel.Messages.FirstOrDefault(message => message.HasRemoteImages)
+                ?? (demo && state == "unsubscribe" ? viewModel.Messages.FirstOrDefault() : null);
             if (newsletter == null)
             {
                 Console.Error.WriteLine("No message with remote images to show the notices on");

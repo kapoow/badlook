@@ -19,5 +19,6 @@ public sealed record PendingFlagChange(
     bool Value,
     int Attempts,
     string? LastError,
-    uint UidValidity = 0
+    uint UidValidity = 0,
+    string Subject = ""
 );

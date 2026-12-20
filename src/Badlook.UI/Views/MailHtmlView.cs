@@ -80,6 +80,9 @@ public class MailHtmlView : HtmlLabel
         // The renderer has no way to skip a stylesheet; handing it an empty one keeps it from fetching
         StylesheetLoad += (_, e) => e.Event.SetStyleSheet = "/* external stylesheets are not loaded */";
 
+        PointerMoved += (_, e) => PreviewLink(Container?.GetLinkAt(e.GetPosition(this)));
+        PointerExited += (_, _) => PreviewLink(null);
+
         LinkClicked += (_, e) =>
         {
             var link = e.Event.Link;
@@ -94,6 +97,31 @@ public class MailHtmlView : HtmlLabel
                 _ = TopLevel.GetTopLevel(this)?.Launcher.LaunchUriAsync(new Uri(link));
             }
         };
+    }
+
+    private string? _previewLink;
+
+    private void PreviewLink(string? link)
+    {
+        if (link == _previewLink)
+            return;
+        _previewLink = link;
+        ToolTip.SetIsOpen(this, false);
+        if (!RemoteContent.MayOpenLink(link))
+        {
+            ToolTip.SetTip(this, null);
+            return;
+        }
+
+        var uri = new Uri(link!);
+        var destination = uri.Scheme is "http" or "https" ? new UriBuilder(uri) { Host = uri.IdnHost }.Uri : uri;
+        ToolTip.SetTip(this, new TextBlock
+        {
+            Text = destination.AbsoluteUri, MaxWidth = 520,
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxLines = 5,
+            TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
+        });
+        ToolTip.SetIsOpen(this, true);
     }
 
     public string? Html
@@ -204,6 +232,7 @@ public class MailHtmlView : HtmlLabel
     // Keep the per-message download cache when only the palette changes.
     private void ApplyTheme()
     {
+        PreviewLink(null);
         _imageCount = 0;
         _remainingBytes = 24 * 1024 * 1024;
         _remainingPixels = 16_000_000;

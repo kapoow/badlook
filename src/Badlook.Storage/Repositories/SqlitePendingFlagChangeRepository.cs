@@ -135,9 +135,10 @@ public sealed class SqlitePendingFlagChangeRepository : SqliteRepositoryBase, IP
                 last_error = $last_error,
                 updated_at = CURRENT_TIMESTAMP
             WHERE message_id = $message_id
-              AND flag = $flag;
+              AND flag = $flag AND value = $value;
             """;
         AddKeyParameters(command, change);
+        AddParameter(command, "$value", change.Value ? 1 : 0);
         AddParameter(command, "$last_error", error);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -173,7 +174,8 @@ public sealed class SqlitePendingFlagChangeRepository : SqliteRepositoryBase, IP
             GetBoolean(reader, "value"),
             reader.GetInt32(reader.GetOrdinal("attempts")),
             reader.IsDBNull(lastErrorOrdinal) ? null : reader.GetString(lastErrorOrdinal),
-            checked((uint)reader.GetInt64(reader.GetOrdinal("uid_validity"))));
+            checked((uint)reader.GetInt64(reader.GetOrdinal("uid_validity"))),
+            reader.GetString(reader.GetOrdinal("subject")));
     }
 
     // Message location comes from the messages table, so it stays current
@@ -184,6 +186,7 @@ public sealed class SqlitePendingFlagChangeRepository : SqliteRepositoryBase, IP
             messages.folder_id,
             messages.imap_uid,
             messages.uid_validity,
+            messages.subject,
             pending_flag_changes.flag,
             pending_flag_changes.value,
             pending_flag_changes.attempts,

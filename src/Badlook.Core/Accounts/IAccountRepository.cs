@@ -2,6 +2,10 @@ namespace Badlook.Core.Accounts;
 
 public interface IAccountRepository
 {
+    Task<IReadOnlyList<PendingLoginCleanup>> ListLoginCleanupAsync();
+
+    Task CompleteLoginCleanupAsync(long id);
+
     Task<MailAccount?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MailAccount>> ListAsync(CancellationToken cancellationToken = default);
@@ -18,3 +22,5 @@ public interface IAccountRepository
     /// </summary>
     Task<MailAccount> ReplaceMailboxAsync(MailAccount account, CancellationToken cancellationToken = default);
 }
+
+public sealed record PendingLoginCleanup(long Id, MailAccount Previous);

@@ -14,6 +14,22 @@ namespace Badlook.UI.Tests;
 public sealed class MailSearchTests
 {
     [Fact]
+    public async Task UnsubscribeOnlyOpensTheDisplayedPageAfterConfirmation()
+    {
+        var vm = new MainWindowViewModel();
+        Uri? opened = null;
+        vm.OpenUri = uri => { opened = uri; return Task.CompletedTask; };
+        vm.SelectedMessage = new(Guid.NewGuid(), "List", "Update", "", "", "", "", true, false, false, "", null,
+            MailingList: MailingList.Parse("<https://lists.example/u/1>", "List-Unsubscribe=One-Click"));
+        Assert.Contains("https://lists.example", vm.MailingListText);
+        vm.UnsubscribeCommand.Execute(null);
+        Assert.True(vm.IsConfirmingUnsubscribe);
+        Assert.Null(opened);
+        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)vm.ConfirmUnsubscribeCommand).ExecuteAsync(null);
+        Assert.Equal(new Uri("https://lists.example/u/1"), opened);
+    }
+
+    [Fact]
     public async Task EnterSearchesAcrossFoldersAndEscRestoresSelection()
     {
         var path = Path.Combine(Path.GetTempPath(), $"badlook-search-{Guid.NewGuid():N}.sqlite");
@@ -128,6 +144,8 @@ public sealed class MailSearchTests
 
     private sealed class DelayedAccounts(IAccountRepository inner) : IAccountRepository
     {
+        public Task<IReadOnlyList<PendingLoginCleanup>> ListLoginCleanupAsync() => inner.ListLoginCleanupAsync();
+        public Task CompleteLoginCleanupAsync(long id) => inner.CompleteLoginCleanupAsync(id);
         private int _calls;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -412,6 +412,7 @@ internal sealed class FakeCredentialStore(bool everyAccountHasPassword = true) :
     public Dictionary<string, AccountCredentials> Saved { get; } = [];
 
     public bool Unavailable { get; set; }
+    public bool DeleteFails { get; set; }
 
     public Task<AccountCredentials?> GetAsync(MailAccount account, CancellationToken cancellationToken = default)
     {
@@ -431,6 +432,7 @@ internal sealed class FakeCredentialStore(bool everyAccountHasPassword = true) :
     public Task DeleteAsync(MailAccount account, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
+        if (DeleteFails) throw new CredentialStoreUnavailableException("Locked");
         Saved.Remove(Key(account));
         return Task.CompletedTask;
     }

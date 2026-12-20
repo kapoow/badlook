@@ -301,9 +301,17 @@ public sealed class MailSyncServiceTests
         var result = await SyncAsync();
         Assert.False(result.Succeeded);
         Assert.Contains("Archive", Assert.Single(result.FolderFailures));
+        var archive = (await _database.Folders.GetByRoleAsync(_account.Id, MailFolderRole.Archive))!;
+        Assert.Null(archive.LastSuccessfulSync);
+        Assert.NotNull((await _database.Folders.GetByRoleAsync(_account.Id, MailFolderRole.Inbox))!.LastSuccessfulSync);
         Assert.Single(await ListInboxAsync());
         _server.FailedFolder = null;
         Assert.True((await SyncAsync()).Succeeded);
+        var last = (await _database.Folders.GetByIdAsync(archive.Id))!.LastSuccessfulSync;
+        Assert.NotNull(last);
+        _server.FailedFolder = "Archive";
+        await SyncAsync();
+        Assert.Equal(last, (await _database.Folders.GetByIdAsync(archive.Id))!.LastSuccessfulSync);
     }
 
     [Fact]

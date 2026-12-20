@@ -251,7 +251,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
     public async Task SetSyncStateAsync(
         Guid folderId,
         MailFolderSyncState? state,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? successfulAt = null)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
@@ -259,10 +260,12 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
             UPDATE folders
             SET uid_validity = $uid_validity,
                 highest_mod_seq = $highest_mod_seq,
+                last_sync = COALESCE($success, last_sync),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = $id;
             """;
         AddParameter(command, "$id", ToSqliteId(folderId));
+        AddParameter(command, "$success", successfulAt?.ToUnixTimeMilliseconds());
         AddParameter(command, "$uid_validity", state is null ? null : (long)state.UidValidity);
         AddParameter(command, "$highest_mod_seq", state?.HighestModSeq is { } modSeq ? checked((long)modSeq) : null);
 
@@ -291,7 +294,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
             (MailFolderRole)reader.GetInt32(reader.GetOrdinal("role")),
             (MailFolderRole)reader.GetInt32(reader.GetOrdinal("server_role")),
             (MailFolderRoleSource)reader.GetInt32(reader.GetOrdinal("role_source")),
-            GetBoolean(reader, "is_missing"));
+            GetBoolean(reader, "is_missing"),
+            reader["last_sync"] is long time ? DateTimeOffset.FromUnixTimeMilliseconds(time) : null);
     }
 
     private const string FolderSelectSql = """
@@ -303,7 +307,8 @@ public sealed class SqliteMailFolderRepository : SqliteRepositoryBase, IMailFold
             role,
             server_role,
             role_source,
-            is_missing
+            is_missing,
+            last_sync
         FROM folders
         """;
 }

@@ -11,7 +11,9 @@ public interface IPendingMessageMoveRepository
 
     Task<IReadOnlyList<PendingMessageMove>> ListByAccountAsync(Guid accountId, CancellationToken cancellationToken = default);
 
-    Task RecordFailureAsync(Guid messageId, string error, CancellationToken cancellationToken = default);
+    Task<bool> ReviseAsync(PendingMessageMove expected, MailFolder? target, CancellationToken cancellationToken = default);
+
+    Task RecordFailureAsync(PendingMessageMove expected, string error, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(Guid messageId, CancellationToken cancellationToken = default);
 }

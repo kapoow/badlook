@@ -76,16 +76,61 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
         return moves;
     }
 
-    public async Task RecordFailureAsync(Guid messageId, string error, CancellationToken cancellationToken = default)
+    // A stale dialog or late server failure must never change a replacement move.
+    private const string ExpectedMove = """
+        WHERE message_id = $id AND kind = $old_kind AND target_folder_id IS $old_target
+          AND target_role = $old_role AND attempts = $attempts
+          AND EXISTS (SELECT 1 FROM messages m WHERE m.id = $id AND m.account_id = $account
+                      AND m.folder_id = $source AND m.imap_uid = $uid AND m.uid_validity = $validity)
+        """;
+
+    private static void AddExpected(SqliteCommand command, PendingMessageMove move)
+    {
+        AddParameter(command, "$id", ToSqliteId(move.MessageId));
+        AddParameter(command, "$old_kind", (int)move.Kind);
+        AddParameter(command, "$old_target", move.TargetFolderId is { } id ? ToSqliteId(id) : null);
+        AddParameter(command, "$old_role", (int)move.TargetRole);
+        AddParameter(command, "$attempts", move.Attempts);
+        AddParameter(command, "$account", ToSqliteId(move.AccountId));
+        AddParameter(command, "$source", ToSqliteId(move.FolderId));
+        AddParameter(command, "$uid", (long)move.ImapUid);
+        AddParameter(command, "$validity", (long)move.UidValidity);
+    }
+
+    public async Task<bool> ReviseAsync(PendingMessageMove expected, MailFolder? target, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        AddExpected(command, expected);
+        if (target == null)
+            command.CommandText = "DELETE FROM pending_message_moves " + ExpectedMove;
+        else
+        {
+            if (expected.Kind == MessageMoveKind.DeletePermanently)
+                return false;
+            command.CommandText = """
+                UPDATE pending_message_moves SET kind = $kind, target_folder_id = $target,
+                    target_role = $role, attempts = 0, last_error = NULL
+                """ + " " + ExpectedMove + """
+                 AND EXISTS (SELECT 1 FROM folders WHERE id = $target AND id <> $source
+                             AND account_id = $account AND role = $role AND is_missing = 0)
+                """;
+            AddParameter(command, "$kind", (int)MessageMoveKind.ToFolder);
+            AddParameter(command, "$target", ToSqliteId(target.Id));
+            AddParameter(command, "$role", (int)target.Role);
+        }
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    public async Task RecordFailureAsync(PendingMessageMove expected, string error, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE pending_message_moves
             SET attempts = attempts + 1, last_error = $last_error
-            WHERE message_id = $message_id;
-            """;
-        AddParameter(command, "$message_id", ToSqliteId(messageId));
+            """ + " " + ExpectedMove;
+        AddExpected(command, expected);
         AddParameter(command, "$last_error", error);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -113,7 +158,8 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
             (MailFolderRole)reader.GetInt32(reader.GetOrdinal("target_role")),
             reader.GetInt32(reader.GetOrdinal("attempts")),
             reader.IsDBNull(errorOrdinal) ? null : reader.GetString(errorOrdinal),
-            checked((uint)reader.GetInt64(reader.GetOrdinal("uid_validity"))));
+            checked((uint)reader.GetInt64(reader.GetOrdinal("uid_validity"))),
+            reader.GetString(reader.GetOrdinal("subject")));
     }
 
     // The message's current location comes from the messages table
@@ -124,6 +170,7 @@ public sealed class SqlitePendingMessageMoveRepository : SqliteRepositoryBase, I
             messages.folder_id,
             messages.imap_uid,
             messages.uid_validity,
+            messages.subject,
             pending_message_moves.kind,
             pending_message_moves.target_folder_id,
             pending_message_moves.target_role,

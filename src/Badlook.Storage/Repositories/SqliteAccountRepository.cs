@@ -40,6 +40,27 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
         return accounts;
     }
 
+    public async Task<IReadOnlyList<PendingLoginCleanup>> ListLoginCleanupAsync()
+    {
+        await using var connection = await OpenConnectionAsync(default);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM pending_login_cleanup ORDER BY cleanup_id;";
+        var pending = new List<PendingLoginCleanup>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            pending.Add(new(reader.GetInt64(0), ReadAccount(reader)));
+        return pending;
+    }
+
+    public async Task CompleteLoginCleanupAsync(long id)
+    {
+        await using var connection = await OpenConnectionAsync(default);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM pending_login_cleanup WHERE cleanup_id = $id;";
+        AddParameter(command, "$id", id);
+        await command.ExecuteNonQueryAsync();
+    }
+
     public async Task UpsertAsync(MailAccount account, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);

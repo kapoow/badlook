@@ -11,6 +11,28 @@ public sealed class AccountSetupServiceTests
     private readonly FakeCredentialStore _credentials = new(everyAccountHasPassword: false);
     private LocalMailDatabase _database = null!;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CleanupSurvivesRestartAndSkipsReusedLogin(bool reuse)
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var old = Account("me@example.com");
+        await service.SaveAsync(old, Password());
+        _credentials.DeleteFails = true;
+        await service.SaveAsync(old with { SmtpHost = "new.example.com" }, Password("new"));
+        service = CreateService();
+        Assert.True(await service.HasPendingCleanupAsync());
+        if (reuse)
+            await service.SaveAsync(old, Password("reused"));
+        _credentials.DeleteFails = false;
+        await service.RetryCleanupAsync();
+        Assert.False(await service.HasPendingCleanupAsync());
+        Assert.Equal(reuse ? "reused" : null, (await _credentials.GetAsync(old))?.Password);
+        Assert.Single(_credentials.Saved);
+    }
+
     [Fact]
     public async Task ServerChangesRequireFreshCredentials()
     {
@@ -216,6 +238,8 @@ public sealed class AccountSetupServiceTests
 
     private sealed class FailedWrites(IAccountRepository inner) : IAccountRepository
     {
+        public Task<IReadOnlyList<PendingLoginCleanup>> ListLoginCleanupAsync() => inner.ListLoginCleanupAsync();
+        public Task CompleteLoginCleanupAsync(long id) => inner.CompleteLoginCleanupAsync(id);
         public Task<MailAccount?> GetByIdAsync(Guid id, CancellationToken token = default) => inner.GetByIdAsync(id, token);
         public Task<IReadOnlyList<MailAccount>> ListAsync(CancellationToken token = default) => inner.ListAsync(token);
         public Task UpsertAsync(MailAccount account, CancellationToken token = default) => throw new IOException();

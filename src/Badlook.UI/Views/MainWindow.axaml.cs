@@ -34,6 +34,12 @@ public partial class MainWindow : Window
             await viewModel.SyncNowAsync(includeHistory: true);
     }
 
+    private async void Queue_Opened(object? sender, EventArgs e)
+    {
+        if (DataContext is MainWindowViewModel viewModel)
+            await viewModel.LoadQueueAsync();
+    }
+
     private async void SyncButton_Click(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel)

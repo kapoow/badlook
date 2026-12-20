@@ -13,7 +13,8 @@ public sealed record MailFolder(
     MailFolderRole Role,
     MailFolderRole ServerRole = MailFolderRole.Unknown,
     MailFolderRoleSource RoleSource = MailFolderRoleSource.Server,
-    bool IsMissing = false
+    bool IsMissing = false,
+    DateTimeOffset? LastSuccessfulSync = null
 )
 {
     /// <summary>The role it has now: none while it is missing.</summary>

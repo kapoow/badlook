@@ -9,6 +9,26 @@ public sealed class SystemCredentialStoreTests
         new(Guid.NewGuid(), "Me", new EmailAddress("Me@Example.com"), "imap", 993, true, "smtp", 465, true);
 
     [Fact]
+    public async Task ProfileKeysNeverReadOrRemoveNormalOrOtherProfileCredentials()
+    {
+        var backend = new MemoryBackend();
+        backend.Secrets["me@example.com"] = new("me", "legacy");
+        await new SystemCredentialStore(backend).SaveAsync(Account, new("me", "normal"));
+        var first = new SystemCredentialStore(backend, "first");
+        Assert.Null(await first.GetAsync(Account));
+        await first.SaveAsync(Account, new("me", "test"));
+        var second = new SystemCredentialStore(backend, "second");
+        Assert.Null(await second.GetAsync(Account));
+        await second.SaveAsync(Account, new("me", "second"));
+        var reopened = new SystemCredentialStore(backend, Path.GetFullPath("first/./"));
+        Assert.Equal("test", (await reopened.GetAsync(Account))!.Password);
+        await reopened.DeleteAsync(Account);
+        Assert.Equal("legacy", backend.Secrets["me@example.com"].Password);
+        Assert.Equal("normal", (await new SystemCredentialStore(backend).GetAsync(Account))!.Password);
+        Assert.Equal("second", (await new SystemCredentialStore(backend, "second").GetAsync(Account))!.Password);
+    }
+
+    [Fact]
     public async Task ReadsTheSystemStoreOnceAndFallsBackToTheBareAddressEntry()
     {
         var backend = new MemoryBackend();

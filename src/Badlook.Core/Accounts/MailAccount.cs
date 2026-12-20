@@ -20,9 +20,9 @@ public sealed record MailAccount(
 )
 {
     public bool HasSameServers(MailAccount other) =>
-        string.Equals(ImapHost, other.ImapHost, StringComparison.OrdinalIgnoreCase)
+        string.Equals(ImapHost.Trim(), other.ImapHost.Trim(), StringComparison.OrdinalIgnoreCase)
         && ImapPort == other.ImapPort && ImapUseSsl == other.ImapUseSsl
-        && string.Equals(SmtpHost, other.SmtpHost, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(SmtpHost.Trim(), other.SmtpHost.Trim(), StringComparison.OrdinalIgnoreCase)
         && SmtpPort == other.SmtpPort && SmtpUseSsl == other.SmtpUseSsl;
 
     /// <summary>

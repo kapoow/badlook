@@ -269,6 +269,7 @@ public sealed class MailSyncService
             counters.Changes += await _messageRepository.UpdateFlagsAsync(localFolder.Id, remote.Flags, cancellationToken);
         }
 
+        var failuresBefore = counters.FolderFailures.Count;
         var downloaded = await DownloadNewMessagesAsync(account, localFolder, connection, remote.UidValidity, remoteUids, existingUids, counters, cancellationToken);
         counters.Changes += downloaded;
         counters.Changes += await FetchMissingListHeadersAsync(localFolder, connection, remote.UidValidity, cancellationToken);
@@ -281,7 +282,7 @@ public sealed class MailSyncService
         await _folderRepository.SetSyncStateAsync(
             localFolder.Id,
             new MailFolderSyncState(remote.UidValidity, remote.HighestModSeq),
-            cancellationToken);
+            cancellationToken, counters.FolderFailures.Count == failuresBefore ? DateTimeOffset.UtcNow : null);
     }
 
     /// <summary>

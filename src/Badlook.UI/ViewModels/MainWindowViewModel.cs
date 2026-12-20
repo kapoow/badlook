@@ -353,6 +353,13 @@ public partial class MainWindowViewModel : ViewModelBase
                 {
                     await ReloadAsync();
                 }
+                else if (result != null && _folderRepository != null)
+                {
+                    var items = Folders.Where(f => f.Kind == SidebarItemKind.Folder).ToDictionary(f => f.Id);
+                    foreach (var account in _accounts)
+                        foreach (var folder in await _folderRepository.ListByAccountAsync(account.Id))
+                            items.GetValueOrDefault(folder.Id)?.UpdateSyncHint(folder);
+                }
             }
             catch (Exception ex)
             {
@@ -396,7 +403,7 @@ public partial class MainWindowViewModel : ViewModelBase
             status = result.Failures.Count == 0 ? $"Partial sync. Check {folders}" : $"{status} · Check {folders}";
         }
         if (result.PausedChanges > 0)
-            status = $"{result.PausedChanges} changes paused. Click Sync to retry · {status}";
+            status = $"{result.PausedChanges} changes paused. See pending changes or click Sync to retry · {status}";
         if (result.NewInboxMessages > 0)
         {
             status += result.NewInboxMessages == 1 ? " · 1 new message" : $" · {result.NewInboxMessages} new messages";
@@ -546,7 +553,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
                 // A folder gone from the server shows by its own name, without a role, until it comes back
                 var shown = folder with { Role = folder.EffectiveRole };
-                accountItems.Add(new FolderItemViewModel(folder.Id, account.Id, GetFolderDisplayName(shown), FormatCount(unread), shown.Role));
+                var item = new FolderItemViewModel(folder.Id, account.Id, GetFolderDisplayName(shown), FormatCount(unread), shown.Role);
+                item.UpdateSyncHint(folder);
+                accountItems.Add(item);
             }
         }
 

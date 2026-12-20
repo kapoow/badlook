@@ -20,6 +20,19 @@ public enum SidebarItemKind
 public sealed class FolderItemViewModel : ObservableObject
 {
     private string _countText;
+    private string? _syncHint;
+
+    public string? SyncHint
+    {
+        get => _syncHint;
+        private set => SetProperty(ref _syncHint, value);
+    }
+
+    public void UpdateSyncHint(MailFolder folder)
+    {
+        var time = folder.LastSuccessfulSync?.ToLocalTime().ToString("G") ?? "No successful sync recorded";
+        SyncHint = (folder.IsMissing ? "Missing on server. " : "") + $"Last successful sync: {time}";
+    }
 
     public FolderItemViewModel(
         Guid id,

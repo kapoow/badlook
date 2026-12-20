@@ -15,6 +15,7 @@ public sealed record ConnectionTestResult(string? ImapError, string? SmtpError)
 /// </summary>
 public sealed class AccountSetupService
 {
+    private readonly SemaphoreSlim _edits = new(1, 1);
     private readonly IAccountRepository _accountRepository;
     private readonly ICredentialStore _credentialStore;
     private readonly IMailServerConnector _connector;
@@ -69,6 +70,19 @@ public sealed class AccountSetupService
     /// <returns>True if the account was pointed at another mailbox.</returns>
     public async Task<bool> SaveAsync(MailAccount account, AccountCredentials? credentials, CancellationToken cancellationToken = default)
     {
+        await _edits.WaitAsync(cancellationToken);
+        try
+        {
+            return await SaveCoreAsync(account, credentials, cancellationToken);
+        }
+        finally
+        {
+            _edits.Release();
+        }
+    }
+
+    private async Task<bool> SaveCoreAsync(MailAccount account, AccountCredentials? credentials, CancellationToken cancellationToken)
+    {
         var accounts = await _accountRepository.ListAsync(cancellationToken);
         if (accounts.Any(other => other.Id != account.Id && other.EmailAddress.Equals(account.EmailAddress)))
             throw new InvalidOperationException($"{account.EmailAddress.Address} is already added.");
@@ -89,7 +103,7 @@ public sealed class AccountSetupService
 
         // Logins are stored per address and servers. The old one is removed only once the database
         // uses the new settings, so a crash in between can't pair a password with the wrong server.
-        var sameKey = existing != null && existing.EmailAddress.Equals(account.EmailAddress) && existing.HasSameServers(account);
+        var sameKey = existing != null && SameLogin(existing, account);
         if (credentials != null)
             await _credentialStore.SaveAsync(account, credentials, cancellationToken);
 
@@ -109,20 +123,52 @@ public sealed class AccountSetupService
             throw new InvalidOperationException("Could not save the account. Check local storage and retry.", ex);
         }
 
-        if (existing != null && !sameKey)
-        {
-            try
-            {
-                await _credentialStore.DeleteAsync(existing, CancellationToken.None);
-            }
-            catch (CredentialStoreUnavailableException ex)
-            {
-                // Unused from now on; removed with the account later
-                Console.WriteLine($"Could not remove the login for the old account settings: {ex.GetType().Name}");
-            }
-        }
+        if (existing != null)
+            await CleanupAsync(existing);
 
         return otherMailbox;
+    }
+
+    public async Task<bool> HasPendingCleanupAsync() => (await _accountRepository.ListLoginCleanupAsync()).Count > 0;
+
+    public async Task RetryCleanupAsync()
+    {
+        await _edits.WaitAsync();
+        try
+        {
+            await CleanupAsync(null);
+        }
+        finally
+        {
+            _edits.Release();
+        }
+    }
+
+    private static bool SameLogin(MailAccount a, MailAccount b) =>
+        a.EmailAddress.Equals(b.EmailAddress) && a.HasSameServers(b);
+
+    // The edit is already committed. Keep the durable reminder on either keyring or database failure.
+    private async Task CleanupAsync(MailAccount? justReplaced)
+    {
+        try
+        {
+            var pending = await _accountRepository.ListLoginCleanupAsync();
+            if (pending.Count == 0)
+                return;
+            var active = await _accountRepository.ListAsync();
+            foreach (var item in pending)
+            {
+                if (justReplaced != null && !SameLogin(item.Previous, justReplaced))
+                    continue;
+                if (!active.Any(account => SameLogin(account, item.Previous)))
+                    await _credentialStore.DeleteAsync(item.Previous);
+                await _accountRepository.CompleteLoginCleanupAsync(item.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Login cleanup pending ({ex.GetType().Name})");
+        }
     }
 
     private async Task RestoreAsync(MailAccount account, AccountCredentials? previous)
@@ -146,6 +192,19 @@ public sealed class AccountSetupService
     /// Nothing changes on the server.
     /// </summary>
     public async Task RemoveAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        await _edits.WaitAsync(cancellationToken);
+        try
+        {
+            await RemoveCoreAsync(accountId, cancellationToken);
+        }
+        finally
+        {
+            _edits.Release();
+        }
+    }
+
+    private async Task RemoveCoreAsync(Guid accountId, CancellationToken cancellationToken)
     {
         var account = await _accountRepository.GetByIdAsync(accountId, cancellationToken);
         if (account == null)

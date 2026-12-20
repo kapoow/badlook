@@ -35,7 +35,7 @@ public interface IMailFolderRepository
 
     Task<MailFolderSyncState?> GetSyncStateAsync(Guid folderId, CancellationToken cancellationToken = default);
 
-    Task SetSyncStateAsync(Guid folderId, MailFolderSyncState? state, CancellationToken cancellationToken = default);
+    Task SetSyncStateAsync(Guid folderId, MailFolderSyncState? state, CancellationToken cancellationToken = default, DateTimeOffset? successfulAt = null);
 }
 
 /// <summary>

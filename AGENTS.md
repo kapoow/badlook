@@ -40,8 +40,8 @@ setup and [ROADMAP](ROADMAP.md) for priorities. Target .NET 10 and Avalonia 12.
 - Run `dotnet build` and `dotnet test` from the repository root. Cover logic with targeted
   tests. Sync tests use a fake server and temporary SQLite database.
 - Never test sending, moving or deleting on real accounts. Use [testmail](tools/testmail/README.md).
-  `BADLOOK_DATA_DIR` isolates the database and settings. Passwords
-  still use the system credential store. Shell variables override `.env`.
+  `BADLOOK_DATA_DIR` isolates the database, settings and system
+  credential keys by directory. Shell variables override `.env`.
 - Check UI changes with `dotnet run --project tools/Badlook.Screenshots -- --unread unified folder compose reply`.
   See its Program.cs for states. It uses a database copy without network or keyring access.
   Screenshots may contain real mail. Use `--demo` for shareable images with fictional data.

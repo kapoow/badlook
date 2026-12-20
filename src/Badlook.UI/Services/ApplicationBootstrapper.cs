@@ -32,7 +32,7 @@ public sealed class ApplicationBootstrapper
     {
         _databasePath = databasePath;
         _settingsStore = settingsStore ?? new JsonAppSettingsStore(JsonAppSettingsStore.GetDefaultSettingsPath());
-        _credentialStore = credentialStore ?? SystemCredentialStore.ForCurrentPlatform();
+        _credentialStore = credentialStore ?? SystemCredentialStore.ForCurrentPlatform(AppDataPaths.DataDirectory);
         _syncOnStartup = syncOnStartup;
     }
 

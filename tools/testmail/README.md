@@ -39,6 +39,9 @@ Use a separate data directory, so the test accounts never mix with your real mai
 BADLOOK_DATA_DIR=tools/testmail/docker-data/badlook BADLOOK_DEV_TRUSTED_CERT=$PWD/tools/testmail/docker-data/ssl/cert.pem dotnet run --project src/Badlook.UI
 ```
 
+Each profile path uses separate system keyring entries. After moving a profile or upgrading
+from shared keys, re-enter test passwords or rerun the helper below.
+
 To add Alice and Bob to that profile without the dialog (connection test, password to the system keyring,
 account row to the profile's database, the same steps as the dialog):
 

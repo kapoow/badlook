@@ -27,6 +27,14 @@ public sealed class SettingsViewModel : ViewModelBase
     public SettingsViewModel(AppSettings settings, IReadOnlyList<SenderAccountOption> accounts, MainWindowViewModel? owner = null)
     {
         _owner = owner;
+        RetryCleanupCommand = new AsyncRelayCommand(async () =>
+        {
+            if (_owner?.AccountSetup is { } setup)
+            {
+                await setup.RetryCleanupAsync();
+                await ReloadAccountsAsync();
+            }
+        });
         Accounts = accounts;
 
         SenderModes =
@@ -65,11 +73,16 @@ public sealed class SettingsViewModel : ViewModelBase
     public AccountEditorViewModel CreateAccountEditor(MailAccount? existing) =>
         (_owner ?? throw new InvalidOperationException("Accounts can't be managed here.")).CreateAccountEditor(existing);
 
+    public IAsyncRelayCommand RetryCleanupCommand { get; }
+    public bool CleanupPending { get; private set; }
+
     public async Task ReloadAccountsAsync()
     {
         if (_owner == null)
             return;
 
+        CleanupPending = _owner.AccountSetup != null && await _owner.AccountSetup.HasPendingCleanupAsync();
+        OnPropertyChanged(nameof(CleanupPending));
         var rows = await _owner.ListAccountRowsAsync(RemoveAccountAsync);
         AccountRows.Clear();
         foreach (var row in rows)

@@ -39,6 +39,23 @@ public sealed class MailMoveService
         _credentialStore = credentialStore;
     }
 
+    public Task<IReadOnlyList<PendingMessageMove>> ListPendingAsync(Guid accountId) =>
+        _pendingMoves.ListByAccountAsync(accountId);
+
+    /// <summary>Cancel a queued move or choose a new destination before the next push.</summary>
+    public async Task<bool> ReviseAsync(PendingMessageMove expected, MailFolder? target, CancellationToken cancellationToken = default)
+    {
+        await _pushLock.WaitAsync(cancellationToken);
+        try
+        {
+            return await _pendingMoves.ReviseAsync(expected, target, cancellationToken);
+        }
+        finally
+        {
+            _pushLock.Release();
+        }
+    }
+
     /// <summary>
     /// Moves the message to the account's Archive folder, which is created on the server if there is none.
     /// </summary>
@@ -86,7 +103,13 @@ public sealed class MailMoveService
     /// <summary>
     /// Brings a queued move to the server now. Returns false if it stays queued (offline). Never throws.
     /// </summary>
-    public async Task<bool> TryPushAsync(Guid messageId, CancellationToken cancellationToken = default)
+    public Task<bool> TryPushAsync(Guid messageId, CancellationToken cancellationToken = default) =>
+        TryPushAsync(messageId, null, cancellationToken);
+
+    public Task<bool> RetryAsync(PendingMessageMove expected, CancellationToken cancellationToken = default) =>
+        TryPushAsync(expected.MessageId, expected, cancellationToken);
+
+    private async Task<bool> TryPushAsync(Guid messageId, PendingMessageMove? expected, CancellationToken cancellationToken)
     {
         PendingMessageMove? move = null;
         try
@@ -94,12 +117,15 @@ public sealed class MailMoveService
             move = await _pendingMoves.GetAsync(messageId, cancellationToken);
             if (move == null)
                 return true;
+            if (expected != null && move != expected)
+                return false;
 
             var account = await _accountRepository.GetByIdAsync(move.AccountId, cancellationToken);
             var credentials = account == null ? null : await _credentialStore.GetAsync(account, cancellationToken);
             if (account == null || credentials == null)
             {
                 Console.WriteLine($"Move of message {messageId} stays queued: no account or password");
+                await TryRecordFailureAsync(move, "MissingLogin");
                 return false;
             }
 
@@ -112,7 +138,7 @@ public sealed class MailMoveService
             Console.WriteLine($"Move of message {messageId} stays queued: {ex.GetType().Name}");
             if (move != null)
             {
-                await TryRecordFailureAsync(move, ex.GetType().Name);
+                await TryRecordFailureAsync(move, ex is MailServerException server ? server.Kind.ToString() : ex.GetType().Name);
             }
 
             return false;
@@ -143,7 +169,7 @@ public sealed class MailMoveService
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Console.WriteLine($"  Queued move of UID {move.ImapUid} failed: {ex.GetType().Name}");
-                await TryRecordFailureAsync(move, ex.GetType().Name);
+                await TryRecordFailureAsync(move, ex is MailServerException server ? server.Kind.ToString() : ex.GetType().Name);
                 remaining++;
             }
         }
@@ -157,8 +183,8 @@ public sealed class MailMoveService
         try
         {
             // Done by another push while this one waited
-            if (await _pendingMoves.GetAsync(queued.MessageId, cancellationToken) is { } move)
-                await PushCurrentAsync(account, move, connection, cancellationToken);
+            if (await _pendingMoves.GetAsync(queued.MessageId, cancellationToken) == queued)
+                await PushCurrentAsync(account, queued, connection, cancellationToken);
         }
         finally
         {
@@ -239,7 +265,7 @@ public sealed class MailMoveService
     {
         try
         {
-            await _pendingMoves.RecordFailureAsync(move.MessageId, error);
+            await _pendingMoves.RecordFailureAsync(move, error);
         }
         catch (Exception ex)
         {
