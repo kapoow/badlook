@@ -11,6 +11,39 @@ public sealed class MailSyncServiceTests
     private MailAccount _account = null!;
 
     [Fact]
+    public async Task InterruptedDownload_RestartFetchesOnlyMissingMessagesAndFlushesQueuedFlag()
+    {
+        await InitializeAsync();
+        for (uint uid = 1; uid <= 25; uid++)
+            _server.Inbox.Add(uid);
+        using var stop = new CancellationTokenSource();
+        var requested = 0;
+        _server.BeforeInboxMessage = () =>
+        {
+            if (++requested == 14) stop.Cancel();
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateSyncService(_server).SyncAllAccountsAsync(stop.Token));
+        var saved = await ListInboxAsync();
+        Assert.Equal(13, saved.Count);
+        var read = saved.Values.First();
+        await CreateFlagService(_server).SetReadStateAsync(read.Id, true);
+
+        _server.BeforeInboxMessage = null;
+        _server.FetchedUidBatches.Clear();
+        _database = new LocalMailDatabase(_database.DatabasePath);
+        await _database.InitializeAsync();
+        Assert.Single(await _database.PendingFlagChanges.ListByAccountAsync(_account.Id));
+        Assert.True((await SyncAsync()).Succeeded);
+        var resumed = await ListInboxAsync();
+        Assert.Equal(25, resumed.Count);
+        Assert.Equal(resumed.Keys.Except(saved.Keys).Order(), _server.FetchedUidBatches.SelectMany(batch => batch).Order());
+        Assert.True(resumed[read.ImapUid].IsRead);
+        Assert.True(_server.Inbox.Messages[read.ImapUid].IsRead);
+        Assert.Empty(await _database.PendingFlagChanges.ListByAccountAsync(_account.Id));
+    }
+
+    [Fact]
     public async Task FirstSync_DownloadsAllMessagesWithFlagsAndSavesCheckpoint()
     {
         await InitializeAsync();

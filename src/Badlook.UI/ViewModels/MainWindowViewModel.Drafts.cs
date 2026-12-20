@@ -217,7 +217,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Reopens the drafts that were open when Badlook last closed, minimized so they don't cover the mail.
     /// </summary>
-    private async Task RestoreOpenDraftsAsync()
+    internal async Task RestoreOpenDraftsAsync(long remainingBytes = AttachmentFiles.DraftLimit)
     {
         if (_draftService is not { } service)
             return;
@@ -233,14 +233,24 @@ public partial class MainWindowViewModel
             return;
         }
 
-        // One that can't be read stays open in the store and is tried again next time
+        // Never defer a draft that has no folder from which the user can reopen it.
+        var deferred = false;
         foreach (var draft in drafts)
         {
+            if (draft.AttachmentBytes > remainingBytes && Folders.Any(f =>
+                f.AccountId == draft.AccountId && f.Role == MailFolderRole.Drafts && f.IsSelectable))
+            {
+                deferred = true;
+                continue;
+            }
             try
             {
                 var opened = await Task.Run(() => service.ReopenAsync(draft.Id));
                 if (opened != null)
+                {
+                    remainingBytes = Math.Max(0, remainingBytes - opened.Attachments.Sum(a => a.Size));
                     await OpenStoredDraftAsync(opened.Draft, opened.Attachments, minimized: true);
+                }
             }
             catch (Exception ex)
             {
@@ -248,6 +258,8 @@ public partial class MainWindowViewModel
                 StatusText = "Could not restore a draft. Try opening it from Drafts.";
             }
         }
+        if (deferred)
+            StatusText = "Some large drafts are available in Drafts. Open them there to continue editing.";
     }
 
     private async Task<IReadOnlyList<Draft>> ListDraftsWithoutComposerAsync(MailDraftService service, Guid accountId)

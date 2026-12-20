@@ -73,6 +73,7 @@ internal sealed class FakeMailServer : IMailServerConnector
     public HashSet<uint> Deferred { get; } = [];
 
     public List<IReadOnlyCollection<uint>> FetchedUidBatches { get; } = [];
+    public Action? BeforeInboxMessage { get; set; }
 
     /// <summary>Inbox messages' List-Unsubscribe and List-Unsubscribe-Post headers; others have none.</summary>
     public Dictionary<uint, (string Unsubscribe, string Post)> InboxListHeaders { get; } = [];
@@ -268,9 +269,13 @@ internal sealed class FakeMailServer : IMailServerConnector
 
             await Task.CompletedTask;
             foreach (var item in messages)
+            {
+                server.BeforeInboxMessage?.Invoke();
+                cancellationToken.ThrowIfCancellationRequested();
                 yield return !manual && server.Deferred.Contains(item.Uid)
                     ? item with { BodyText = null, HasAttachments = false, Attachments = null, Download = MessageDownload.Deferred }
                     : item;
+            }
         }
 
         public Task<IReadOnlyList<MailingListHeaders>> FetchListHeadersAsync(

@@ -1,11 +1,55 @@
 using Badlook.Core.Accounts;
 using Badlook.Core.Mail;
 using Badlook.Storage.Database;
+using Microsoft.Data.Sqlite;
 
 namespace Badlook.Storage.Tests;
 
 public sealed class SqliteDraftRepositoryTests
 {
+    [Fact]
+    public async Task FullDiskDuringAttachmentWrite_PreservesPendingRevisionAndAllowsRetry()
+    {
+        var (database, account, _) = await CreateDatabaseAsync();
+        var original = Content(Guid.NewGuid(), account.Id, "Original") with
+        {
+            Attachments = [new AttachmentData(Guid.NewGuid(), "old.txt", "text/plain", [42])]
+        };
+        await database.Drafts.SaveContentAsync(original);
+        var edit = original with
+        {
+            Subject = "Edited",
+            Attachments = [new AttachmentData(Guid.NewGuid(), "large.bin", "application/octet-stream", new byte[1024 * 1024])]
+        };
+
+        // Limit only the pooled connection for this test's unique database.
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = database.DatabasePath, Mode = SqliteOpenMode.ReadWriteCreate
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA page_count";
+        var pages = (long)command.ExecuteScalar()!;
+        command.CommandText = $"PRAGMA max_page_count = {pages}";
+        Assert.Equal(pages, command.ExecuteScalar());
+        connection.Close();
+        var error = await Assert.ThrowsAsync<SqliteException>(() => database.Drafts.SaveContentAsync(edit));
+        Assert.Equal(13, error.SqliteErrorCode); // SQLITE_FULL
+        SqliteConnection.ClearPool(connection);
+
+        var reopened = new LocalMailDatabase(database.DatabasePath);
+        await reopened.InitializeAsync();
+        var pending = Assert.Single(await reopened.Drafts.ListPendingByAccountAsync(account.Id));
+        Assert.Equal("Original", pending.Subject);
+        Assert.Equal(1, pending.Revision);
+        Assert.True(pending.IsOpen);
+        Assert.Equal(new byte[] { 42 }, Assert.Single(await reopened.Drafts.ListAttachmentsAsync(original.Id)).Content);
+        await reopened.Drafts.SaveContentAsync(edit);
+        Assert.Equal(2, (await reopened.Drafts.GetAsync(edit.Id))!.Revision);
+        Assert.Equal("large.bin", Assert.Single(await reopened.Drafts.ListAttachmentsAsync(edit.Id)).FileName);
+    }
+
     [Fact]
     public async Task SaveContent_CreatesAnOpenDraftAndCountsRevisions()
     {

@@ -153,6 +153,53 @@ public sealed class SendStateTests
     }
 
     [Fact]
+    public async Task Shutdown_BlocksOnFailedSaveAndRetriesWithTheLatestText()
+    {
+        var (db, owner) = await OpenAsync();
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path}");
+        await connection.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER fail_save BEFORE INSERT ON drafts
+            BEGIN SELECT RAISE(ABORT, 'Simulated write failure'); END;
+            """;
+        await command.ExecuteNonQueryAsync();
+        var draft = AddComposer(owner, "Unsaved");
+        Assert.False(await owner.ShutdownAsync());
+        Assert.Same(draft, Assert.Single(owner.Composers));
+        Assert.True(draft.HasUnsavedChanges);
+        Assert.Contains("Unsaved draft", draft.Error);
+
+        command.CommandText = "DROP TRIGGER fail_save";
+        await command.ExecuteNonQueryAsync();
+        draft.Subject = "Last edit";
+        Assert.True(await owner.ShutdownAsync());
+        Assert.Equal("Last edit", Assert.Single(await db.Drafts.ListOpenAsync()).Subject);
+    }
+
+    [Fact]
+    public async Task Restore_SharesAttachmentBudgetAndKeepsDeferredDraftEditable()
+    {
+        var (db, owner) = await OpenAsync();
+        await db.Folders.AddAsync(new MailFolder(Guid.NewGuid(), Account.Id, "Drafts", "Drafts", MailFolderRole.Drafts));
+        await owner.OnAccountsChangedAsync();
+        foreach (var size in new[] { 2, 2, 1 })
+        {
+            var file = new AttachmentData(Guid.NewGuid(), "file.bin", "application/octet-stream", new byte[size]);
+            await db.Drafts.SaveContentAsync(new DraftContent(Guid.NewGuid(), Account.Id, "", "", "", "Draft",
+                "Text", null, [], null, [file]));
+        }
+
+        await owner.RestoreOpenDraftsAsync(remainingBytes: 3);
+        Assert.Equal(2, owner.Composers.Count);
+        Assert.Equal(3, owner.Composers.Sum(c => c.AttachmentBytes));
+        await owner.OnAccountsChangedAsync();
+        var deferred = Assert.Single(owner.Messages);
+        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)owner.EditDraftCommand).ExecuteAsync(null);
+        Assert.Equal(2, owner.Composers.Single(c => c.DraftId == deferred.DraftId).AttachmentBytes);
+    }
+
+    [Fact]
     public async Task Restore_WhenOneDraftFails_OthersRemainReachableAndFolderOffersRetry()
     {
         var (db, _) = await OpenAsync();
