@@ -63,8 +63,10 @@ internal sealed class LibSecretBackend : ISecretBackend
         var secret = JsonSerializer.Serialize(new StoredSecret(credentials.Username, credentials.Password));
         Call(attributes =>
         {
-            secret_password_storev_sync(Schema.Value, attributes, IntPtr.Zero, label, secret, IntPtr.Zero, out var error);
+            var stored = secret_password_storev_sync(Schema.Value, attributes, IntPtr.Zero, label, secret, IntPtr.Zero, out var error);
             ThrowIfError(error);
+            if (stored == 0)
+                throw new CredentialStoreUnavailableException("Could not save the password. Unlock the keyring and try again.");
             return (string?)null;
         }, key);
     }
@@ -75,6 +77,9 @@ internal sealed class LibSecretBackend : ISecretBackend
         {
             secret_password_clearv_sync(Schema.Value, attributes, IntPtr.Zero, out var error);
             ThrowIfError(error);
+            // Clear only removes unlocked matches. A missing item is fine, a locked one must be retried.
+            if (ItemExists(attributes))
+                throw new CredentialStoreUnavailableException("Could not remove the password. Unlock the keyring and try again.");
             return (string?)null;
         }, key);
     }
