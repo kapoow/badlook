@@ -113,7 +113,13 @@ public sealed class ComposerViewModel : ViewModelBase
     /// </summary>
     public bool FocusBodyFirst => !string.IsNullOrEmpty(_initialDraft.To);
 
-    public IReadOnlyList<AccountOption> Accounts { get; }
+    public IReadOnlyList<AccountOption> Accounts { get; private set; }
+
+    internal void RemoveAccountOption(Guid accountId)
+    {
+        Accounts = Accounts.Where(account => account.Id != accountId).ToList();
+        OnPropertyChanged(nameof(Accounts));
+    }
 
     public ObservableCollection<ComposerAttachmentViewModel> Attachments { get; }
 

@@ -54,9 +54,6 @@ public sealed class ApplicationBootstrapper
         var sender = new SmtpMailSender(certificatePolicy);
         var credentialStore = _credentialStore;
         var accountSetup = new AccountSetupService(database.Accounts, credentialStore, connector, sender);
-#if DEBUG
-        settings = await ImportEnvironmentAccountsOnceAsync(accountSetup, settings, cancellationToken).ConfigureAwait(false);
-#endif
 
         var flagService = new MailFlagService(
             database.Accounts,
@@ -121,42 +118,6 @@ public sealed class ApplicationBootstrapper
             _settingsStore,
             settings,
             _syncOnStartup || ShouldSyncFromEnvironment());
-    }
-
-    /// <summary>
-    /// Accounts used to be configured in .env. The first start of this version moves them (and their
-    /// passwords, into the credential store) into the app; after that .env is not read for accounts.
-    /// If a password can't be stored (no keyring), it is tried again on the next start.
-    /// </summary>
-    private async Task<AppSettings> ImportEnvironmentAccountsOnceAsync(
-        AccountSetupService accountSetup,
-        AppSettings settings,
-        CancellationToken cancellationToken)
-    {
-        // A separate data directory (test profile) must not pick up the real accounts from .env
-        if (settings.EnvironmentAccountsImported || AppDataPaths.DataDirectory != null)
-            return settings;
-
-        var imports = EnvironmentAccountReader.Read();
-        if (imports.Count > 0)
-        {
-            Console.WriteLine($"Importing {imports.Count} account(s) from .env");
-        }
-
-        if (!await accountSetup.ImportAsync(imports, cancellationToken).ConfigureAwait(false))
-            return settings;
-
-        settings = settings with { EnvironmentAccountsImported = true };
-        try
-        {
-            await _settingsStore.SaveAsync(settings, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Could not remember that .env accounts were imported: {ex.GetType().Name}");
-        }
-
-        return settings;
     }
 
     private static void WarnAboutMovedEnvironmentSettings()

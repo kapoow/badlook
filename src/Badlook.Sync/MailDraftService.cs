@@ -71,6 +71,20 @@ public sealed class MailDraftService
         return _draftRepository.ListClosedByAccountAsync(accountId, cancellationToken);
     }
 
+    /// <summary>Drafts that could lose content if this account is removed from this computer.</summary>
+    public async Task<HashSet<Guid>> GetDraftsAtRiskAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        var open = await _draftRepository.ListOpenAsync(cancellationToken);
+        var closed = await _draftRepository.ListClosedByAccountAsync(accountId, cancellationToken);
+        var ids = new HashSet<Guid>();
+        foreach (var draft in open.Where(d => d.AccountId == accountId).Concat(closed))
+        {
+            if (!await ServerCopyHoldsAllAsync(draft, cancellationToken))
+                ids.Add(draft.Id);
+        }
+        return ids;
+    }
+
     /// <summary>
     /// Marks the draft open again (e.g. picked from the Drafts folder) and returns it with its attachments.
     /// It is marked open only once all of it has been read, so a failed read can't open part of it.

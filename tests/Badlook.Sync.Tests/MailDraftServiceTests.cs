@@ -32,6 +32,28 @@ public sealed class MailDraftServiceTests
         Assert.False((await _database.Drafts.GetAsync(id))!.NeedsUpload);
     }
 
+    [Fact]
+    public async Task RemovalWarning_IncludesLocalAndPartiallyUploadedDraftsOnly()
+    {
+        await InitializeAsync();
+        var service = CreateService();
+        var local = Guid.NewGuid();
+        var partial = Guid.NewGuid();
+        var complete = Guid.NewGuid();
+        await service.SaveAsync(Content(local));
+        await service.CloseAsync(local);
+        await service.SaveAsync(Content(partial, to: "friend@example.com, half-typ"));
+        Assert.True(await service.TryPushAsync(partial));
+        await service.SaveAsync(Content(complete));
+        Assert.True(await service.TryPushAsync(complete));
+
+        var ids = await service.GetDraftsAtRiskAsync(_account.Id);
+        Assert.True(ids.SetEquals([local, partial]));
+        Assert.Empty(await service.GetDraftsAtRiskAsync(Guid.NewGuid()));
+        await _database.Accounts.DeleteAsync(_account.Id);
+        Assert.Equal(2, _server.Drafts.Messages.Count);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

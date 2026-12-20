@@ -168,15 +168,26 @@ public sealed class AccountRowViewModel : ViewModelBase
     private bool _isConfirmingRemove;
     private bool _isRemoving;
     private string? _removeError;
+    private int? _draftCount;
 
-    public AccountRowViewModel(MailAccount account, IBrush accountBrush, Func<AccountRowViewModel, Task> remove)
+    public AccountRowViewModel(MailAccount account, IBrush accountBrush, Func<Task<int>> countDraftsAtRisk, Func<AccountRowViewModel, Task> remove)
     {
         Account = account;
         AccountBrush = accountBrush;
-        RemoveCommand = new RelayCommand(() => IsConfirmingRemove = true);
+        RemoveCommand = new AsyncRelayCommand(async () =>
+        {
+            _draftCount = null;
+            _removeError = null;
+            OnPropertyChanged(nameof(RemoveQuestion));
+            OnPropertyChanged(nameof(DraftWarning));
+            IsConfirmingRemove = true;
+            await CheckDraftsAsync();
+        });
         CancelRemoveCommand = new RelayCommand(() => IsConfirmingRemove = false);
         ConfirmRemoveCommand = new AsyncRelayCommand(async () =>
         {
+            if (IsRemoving || !IsConfirmingRemove || !await CheckDraftsAsync())
+                return;
             IsRemoving = true;
             try
             {
@@ -194,6 +205,31 @@ public sealed class AccountRowViewModel : ViewModelBase
                 IsRemoving = false;
             }
         });
+
+        async Task<bool> CheckDraftsAsync()
+        {
+            IsRemoving = true;
+            _removeError = null;
+            try
+            {
+                var previous = _draftCount;
+                _draftCount = await countDraftsAtRisk();
+                // If more work is at risk, show the new warning before accepting confirmation.
+                return previous != null && _draftCount <= previous;
+            }
+            catch
+            {
+                _draftCount = null;
+                _removeError = "Could not check local drafts. Check local storage and try again.";
+                return false;
+            }
+            finally
+            {
+                IsRemoving = false;
+                OnPropertyChanged(nameof(RemoveQuestion));
+                OnPropertyChanged(nameof(DraftWarning));
+            }
+        }
     }
 
     public MailAccount Account { get; }
@@ -204,13 +240,23 @@ public sealed class AccountRowViewModel : ViewModelBase
 
     public IBrush AccountBrush { get; }
 
-    public ICommand RemoveCommand { get; }
+    public IAsyncRelayCommand RemoveCommand { get; }
 
     public ICommand CancelRemoveCommand { get; }
 
-    public ICommand ConfirmRemoveCommand { get; }
+    public IAsyncRelayCommand ConfirmRemoveCommand { get; }
 
-    public string RemoveQuestion => _removeError ?? $"Remove {Name}? Its mail downloaded to this computer is deleted; nothing changes on the server.";
+    public string RemoveQuestion => _draftCount == null
+        ? _removeError ?? "Checking local drafts…"
+        : $"Remove {Address}? Local mail, drafts and attachments will be deleted from this computer. Server mail stays unchanged."
+          + (_removeError == null ? "" : "\n" + _removeError);
+
+    public string? DraftWarning => _draftCount switch
+    {
+        null or 0 => null,
+        1 => "1 draft may contain unsynced changes. Those changes will be lost.",
+        _ => $"{_draftCount} drafts may contain unsynced changes. Those changes will be lost.",
+    };
 
     public bool IsConfirmingRemove
     {

@@ -19,7 +19,7 @@ setup and [ROADMAP](ROADMAP.md) for priorities. Target .NET 10 and Avalonia 12.
 ## Security
 
 - Resolve passwords through `ICredentialStore`. Never store them in SQLite, settings or logs.
-  Keep `.env` local. Only dev flags and the existing one-time account import may read it.
+  Keep `.env` local. Only dev flags may read it.
 - Require TLS. The local test server may use one explicitly trusted development certificate.
 - Sanitize mail with `RemoteContent.PrepareForDisplay` and render only through `MailHtmlView`.
   Bare HTML controls can fetch resources, read local files or launch unsafe links.
@@ -40,7 +40,7 @@ setup and [ROADMAP](ROADMAP.md) for priorities. Target .NET 10 and Avalonia 12.
 - Run `dotnet build` and `dotnet test` from the repository root. Cover logic with targeted
   tests. Sync tests use a fake server and temporary SQLite database.
 - Never test sending, moving or deleting on real accounts. Use [testmail](tools/testmail/README.md).
-  `BADLOOK_DATA_DIR` isolates the database and settings and skips account import. Passwords
+  `BADLOOK_DATA_DIR` isolates the database and settings. Passwords
   still use the system credential store. Shell variables override `.env`.
 - Check UI changes with `dotnet run --project tools/Badlook.Screenshots -- --unread unified folder compose reply`.
   See its Program.cs for states. It uses a database copy without network or keyring access.

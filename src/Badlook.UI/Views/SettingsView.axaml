@@ -82,10 +82,14 @@
                                                 </DockPanel>
                                                 <DockPanel IsVisible="{Binding IsConfirmingRemove}">
                                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                        <Button Classes="subtle" Content="Cancel" Command="{Binding CancelRemoveCommand}"/>
+                                                        <Button Classes="subtle" Content="Cancel" Command="{Binding CancelRemoveCommand}" IsEnabled="{Binding !IsRemoving}"/>
                                                         <Button Classes="accent" Content="Remove" Command="{Binding ConfirmRemoveCommand}" IsEnabled="{Binding !IsRemoving}"/>
                                                     </StackPanel>
-                                                    <TextBlock Text="{Binding RemoveQuestion}" TextWrapping="Wrap" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                    <StackPanel VerticalAlignment="Center" Margin="0,0,10,0" Spacing="4">
+                                                        <TextBlock Text="{Binding RemoveQuestion}" TextWrapping="Wrap" FontSize="12.5"/>
+                                                        <TextBlock Text="{Binding DraftWarning}" IsVisible="{Binding DraftWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                                                   TextWrapping="Wrap" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource ErrorBrush}"/>
+                                                    </StackPanel>
                                                 </DockPanel>
                                             </Panel>
                                         </Border>

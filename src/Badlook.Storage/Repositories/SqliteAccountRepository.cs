@@ -91,10 +91,17 @@ public sealed class SqliteAccountRepository : SqliteRepositoryBase, IAccountRepo
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
         await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM accounts WHERE id = $id;";
+        command.Transaction = transaction;
+        // Delete drafts before the account foreign key can set their account_id to NULL.
+        command.CommandText = """
+            DELETE FROM drafts WHERE account_id = $id;
+            DELETE FROM accounts WHERE id = $id;
+            """;
         AddParameter(command, "$id", ToSqliteId(id));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<MailAccount> ReplaceMailboxAsync(MailAccount account, CancellationToken cancellationToken = default)

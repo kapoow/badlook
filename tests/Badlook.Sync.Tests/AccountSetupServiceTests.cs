@@ -233,46 +233,31 @@ public sealed class AccountSetupServiceTests
         var inbox = new MailFolder(Guid.NewGuid(), account.Id, "Inbox", "INBOX", MailFolderRole.Inbox);
         await _database.Folders.AddAsync(inbox);
 
+        var open = Guid.NewGuid();
+        var closed = Guid.NewGuid();
+        var other = Account("other@example.com");
+        await service.SaveAsync(other, Password());
+        var draft = new DraftContent(open, account.Id, "", "", "", "Local", "Text", null, [], null,
+            [new AttachmentData(Guid.NewGuid(), "note.txt", "text/plain", [1])]);
+        await _database.Drafts.SaveContentAsync(draft);
+        await _database.Drafts.SaveContentAsync(draft with { Id = closed, Attachments = null });
+        await _database.Drafts.SetOpenAsync(closed, false);
+        var kept = Guid.NewGuid();
+        await _database.Drafts.SaveContentAsync(draft with { Id = kept, AccountId = other.Id, Attachments = null });
+
         await service.RemoveAsync(account.Id);
 
-        Assert.Empty(await _database.Accounts.ListAsync());
+        Assert.Equal(other.Id, Assert.Single(await _database.Accounts.ListAsync()).Id);
         Assert.Null(await _database.Folders.GetByIdAsync(inbox.Id));
-        Assert.Empty(_credentials.Saved);
-    }
+        Assert.Null(await _credentials.GetAsync(account));
+        Assert.Null(await _database.Drafts.GetAsync(open));
+        Assert.Null(await _database.Drafts.GetAsync(closed));
+        Assert.Empty(await _database.Drafts.ListAttachmentsAsync(open));
+        Assert.NotNull(await _database.Drafts.GetAsync(kept));
 
-    [Fact]
-    public async Task Import_AddsMissingAccountsAndMovesPasswordsOnlyWhenNoneStored()
-    {
-        await InitializeAsync();
-        var service = CreateService();
-        var existing = Account("existing@example.com");
-        await service.SaveAsync(existing, Password("set in the app"));
-
-        var complete = await service.ImportAsync(
-        [
-            new AccountImport(existing with { Id = Guid.NewGuid(), DisplayName = "From .env" }, Password("from .env")),
-            new AccountImport(Account("new@example.com"), Password("new")),
-            new AccountImport(Account("nopassword@example.com"), null),
-        ]);
-
-        Assert.True(complete);
-        var accounts = await _database.Accounts.ListAsync();
-        Assert.Equal(3, accounts.Count);
-        Assert.Equal(existing.DisplayName, accounts.Single(account => account.Id == existing.Id).DisplayName);
-        Assert.Equal("set in the app", (await _credentials.GetAsync(existing))!.Password);
-        Assert.Equal("new", _credentials.Saved[FakeCredentialStore.Key(Account("new@example.com"))].Password);
-    }
-
-    [Fact]
-    public async Task Import_WithoutCredentialStore_ReportsItIsIncomplete()
-    {
-        await InitializeAsync();
-        _credentials.Unavailable = true;
-
-        var complete = await CreateService().ImportAsync([new AccountImport(Account("me@example.com"), Password())]);
-
-        Assert.False(complete);
-        Assert.Single(await _database.Accounts.ListAsync());
+        var addedAgain = Account("me@example.com");
+        await service.SaveAsync(addedAgain, Password());
+        Assert.NotNull(await _database.Accounts.GetByIdAsync(addedAgain.Id));
     }
 
     [Fact]

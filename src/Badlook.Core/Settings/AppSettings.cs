@@ -30,11 +30,6 @@ public sealed record AppSettings
     /// </summary>
     public string? LastSentFromAddress { get; init; }
 
-    /// <summary>
-    /// Remembered by the app: accounts from .env were moved into the app once, so .env is no longer read for them.
-    /// </summary>
-    public bool EnvironmentAccountsImported { get; init; }
-
     public TimeSpan? SyncInterval => SyncIntervalMinutes > 0 ? TimeSpan.FromMinutes(SyncIntervalMinutes) : null;
 }
 

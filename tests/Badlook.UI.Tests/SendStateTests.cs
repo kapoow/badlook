@@ -97,6 +97,29 @@ public sealed class SendStateTests
         await WaitUntilAsync(async () => (await db.Drafts.GetAsync(draft.DraftId))!.Subject == "Plans, fixed");
     }
 
+    [Fact]
+    public async Task RemovingAccount_WarnsBeforeAutosaveAndClosesComposerOnlyOnConfirmation()
+    {
+        var (db, owner) = await OpenAsync();
+        var settings = owner.CreateSettingsViewModel();
+        await settings.ReloadAccountsAsync();
+        var row = Assert.Single(settings.AccountRows);
+        await row.RemoveCommand.ExecuteAsync(null);
+        Assert.Null(row.DraftWarning);
+        var draft = AddComposer(owner, "Unsaved");
+        await row.ConfirmRemoveCommand.ExecuteAsync(null);
+        Assert.Contains("1 draft may contain unsynced changes", row.DraftWarning);
+        row.CancelRemoveCommand.Execute(null);
+        Assert.Single(owner.Composers);
+        Assert.NotNull(await db.Accounts.GetByIdAsync(Account.Id));
+
+        await row.RemoveCommand.ExecuteAsync(null);
+        await row.ConfirmRemoveCommand.ExecuteAsync(null);
+        Assert.Empty(owner.Composers);
+        Assert.Null(await db.Accounts.GetByIdAsync(Account.Id));
+        Assert.Null(await db.Drafts.GetAsync(draft.DraftId));
+    }
+
     private async Task<(LocalMailDatabase, MainWindowViewModel)> OpenAsync()
     {
         var db = new LocalMailDatabase(_path);
@@ -115,6 +138,7 @@ public sealed class SendStateTests
             MessageRepository = db.Messages,
             SendService = send,
             DraftService = drafts,
+            AccountSetup = new AccountSetupService(db.Accounts, credentials, null!, _sender),
             Folders = [],
             Messages = [],
             SyncOnStartup = false,

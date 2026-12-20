@@ -43,8 +43,17 @@ public partial class MainWindowViewModel
             .Select((account, index) => new AccountRowViewModel(
                 account,
                 _accountBrushes.GetValueOrDefault(account.Id) ?? Brush.Parse(AccountColors[index % AccountColors.Length]),
-                remove))
+                () => CountDraftsAtRiskAsync(account.Id), remove))
             .ToList();
+    }
+
+    private async Task<int> CountDraftsAtRiskAsync(Guid accountId)
+    {
+        var service = _draftService ?? throw new InvalidOperationException();
+        var ids = await Task.Run(() => service.GetDraftsAtRiskAsync(accountId));
+        foreach (var composer in Composers.Where(c => c.FromAccount?.Id == accountId && c.HasUnsavedChanges))
+            ids.Add(composer.DraftId);
+        return ids.Count;
     }
 
     public async Task RemoveAccountAsync(Guid accountId)
@@ -52,7 +61,23 @@ public partial class MainWindowViewModel
         if (_accountSetup is not { } service)
             return;
 
-        await Task.Run(() => service.RemoveAsync(accountId));
+        await _draftStoreLock.WaitAsync();
+        try
+        {
+            var affected = Composers.Where(c => c.FromAccount?.Id == accountId).ToList();
+            if (affected.Any(c => c.IsSending))
+                throw new InvalidOperationException("A message is still being sent.");
+
+            await Task.Run(() => service.RemoveAsync(accountId));
+            foreach (var composer in affected)
+                RemoveComposer(composer);
+            foreach (var composer in Composers)
+                composer.RemoveAccountOption(accountId);
+        }
+        finally
+        {
+            _draftStoreLock.Release();
+        }
     }
 
     /// <summary>

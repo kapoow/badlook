@@ -11,11 +11,6 @@ public sealed record ConnectionTestResult(string? ImapError, string? SmtpError)
 }
 
 /// <summary>
-/// An account (with its password, when known) to bring into the app, e.g. from the old .env setup.
-/// </summary>
-public sealed record AccountImport(MailAccount Account, AccountCredentials? Credentials);
-
-/// <summary>
 /// Adding, editing, testing and removing accounts. Passwords go to the credential store, never the database.
 /// </summary>
 public sealed class AccountSetupService
@@ -169,45 +164,6 @@ public sealed class AccountSetupService
                 await RestoreAsync(account, previous);
             throw;
         }
-    }
-
-    /// <summary>
-    /// Brings accounts in from the old .env setup: missing accounts are added, and passwords are moved into
-    /// the credential store when it has none for the account yet. Returns false if a password couldn't be
-    /// stored, so the import should be tried again next time.
-    /// </summary>
-    public async Task<bool> ImportAsync(IReadOnlyList<AccountImport> imports, CancellationToken cancellationToken = default)
-    {
-        var existing = await _accountRepository.ListAsync(cancellationToken);
-        var complete = true;
-
-        foreach (var import in imports)
-        {
-            var account = existing.FirstOrDefault(other => other.EmailAddress.Equals(import.Account.EmailAddress));
-            if (account == null)
-            {
-                account = import.Account;
-                await _accountRepository.UpsertAsync(account, cancellationToken);
-            }
-
-            if (import.Credentials == null || !account.HasSameServers(import.Account))
-                continue;
-
-            try
-            {
-                if (await _credentialStore.GetAsync(account, cancellationToken) == null)
-                {
-                    await _credentialStore.SaveAsync(account, import.Credentials, cancellationToken);
-                }
-            }
-            catch (CredentialStoreUnavailableException ex)
-            {
-                Console.WriteLine($"Could not move the password for the account into the credential store: {ex.GetType().Name}");
-                complete = false;
-            }
-        }
-
-        return complete;
     }
 
     private static async Task<string?> TryAsync(Func<Task> action)
